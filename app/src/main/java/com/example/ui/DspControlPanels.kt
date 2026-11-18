@@ -94,7 +94,6 @@ import com.example.ui.theme.StudioBorderSubtle
 import com.example.ui.theme.StudioCardAnthracite
 import com.example.ui.theme.StudioCyan
 import com.example.ui.theme.StudioOledBlack
-import com.example.ui.theme.StudioSignalRed
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.StudioTextMuted
 import com.example.ui.theme.StudioTextPrimary
@@ -407,7 +406,7 @@ private fun LoudnessControlPanel(
                     valueText = String.format(Locale.US, "%5.2f dBFS", state.ceilingDb),
                     value = state.ceilingDb,
                     valueRange = -3.0f..-0.05f,
-                    accentColor = StudioSignalRed,
+                    accentColor = StudioCyan,
                     onValueChange = {
                         onUpdate(
                             state.preGainDb, state.agcEnabled, state.targetLoudnessDb, state.maxBoostDb, state.maxCutDb,
@@ -469,7 +468,7 @@ private fun LoudnessControlPanel(
                     valueText = String.format(Locale.US, "%5.1f dB", state.maxCutDb),
                     value = state.maxCutDb,
                     valueRange = -12.0f..0.0f,
-                    accentColor = StudioSignalRed,
+                    accentColor = StudioCyan,
                     onValueChange = {
                         onUpdate(
                             state.preGainDb, state.agcEnabled, state.targetLoudnessDb, state.maxBoostDb, it,
@@ -691,7 +690,7 @@ private fun AutoEqControlPanel(
                     valueText = String.format(Locale.US, "%5.1f dB", state.maxDynamicCutDb),
                     value = state.maxDynamicCutDb,
                     valueRange = -10.0f..0.0f,
-                    accentColor = StudioSignalRed,
+                    accentColor = StudioCyan,
                     onValueChange = {
                         onUpdateParams(state.maxDynamicBoostDb, it, state.spectralTiltDb, state.reactivitySpeedMs, state.bandFreezeDropDb)
                     }
@@ -798,7 +797,7 @@ private fun AutoEqLiveDeltaBar(
             val delta = liveDynamicGainsDb.getOrElse(i) { 0f }
             val c = when {
                 delta > 0.15f -> StudioAmber
-                delta < -0.15f -> StudioSignalRed
+                delta < -0.15f -> StudioCyan
                 else -> primaryAccent
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -882,7 +881,7 @@ private fun StaticEqControlPanel(
                         )
                         Text(
                             text = String.format(Locale.US, "%+.1fdB", band.gainDb),
-                            color = if (band.gainDb >= 0f) StudioAmber else StudioSignalRed,
+                            color = if (band.gainDb >= 0f) StudioAmber else StudioCyan,
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -973,7 +972,7 @@ private fun ParametricBandCard(
             valueText = String.format(Locale.US, "%+5.1f dB", band.gainDb),
             value = band.gainDb,
             valueRange = -12.0f..12.0f,
-            accentColor = if (band.gainDb >= 0f) StudioAmber else StudioSignalRed,
+            accentColor = if (band.gainDb >= 0f) StudioAmber else StudioCyan,
             onValueChange = { onUpdateBand(band.index, null, it, null) }
         )
 
@@ -1230,7 +1229,7 @@ private fun PresetAndBypassHeader(
             ) {
                 Text(
                     text = if (enabled) "ACTIVE" else "BYPASS",
-                    color = if (enabled) primaryAccent else StudioSignalRed,
+                    color = if (enabled) primaryAccent else StudioCyan,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp

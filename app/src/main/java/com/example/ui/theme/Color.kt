@@ -10,6 +10,7 @@ val StudioBorderSubtle = Color(0xFF23293A)
 val StudioBorderHighlight = Color(0xFF363F59)
 
 val StudioCyan = Color(0xFF00E5FF)
+val StudioCyanBright = Color(0xFF40F2FF)
 val StudioCyanDim = Color(0xFF005B68)
 
 // Vibrant Electric Purple replacing the previous yellow/amber accent
@@ -21,7 +22,8 @@ val StudioPurpleDim = Color(0xFF3D1A66)
 val StudioAmber = StudioPurple
 val StudioAmberDim = StudioPurpleDim
 
-val StudioSignalRed = Color(0xFFFF2A54)
+// Former red accent replaced with vibrant StudioCyan
+val StudioSignalRed = StudioCyan
 val StudioGreenMeter = Color(0xFF00E676)
 
 val StudioTextPrimary = Color(0xFFF4F7FC)

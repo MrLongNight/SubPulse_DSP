@@ -60,7 +60,6 @@ import com.example.ui.theme.StudioCyan
 import com.example.ui.theme.StudioGreenMeter
 import com.example.ui.theme.StudioOledBlack
 import com.example.ui.theme.StudioPurple
-import com.example.ui.theme.StudioSignalRed
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.StudioTextMuted
 import com.example.ui.theme.StudioTextPrimary
@@ -145,7 +144,7 @@ private fun CompactMeterRibbon(
             ) {
                 val norm = ((maxPeak + 60f) / 60f).coerceIn(0f, 1f)
                 val barColor = when {
-                    norm > 0.92f -> StudioSignalRed
+                    norm > 0.92f -> StudioCyan
                     norm > 0.75f -> StudioPurple
                     else -> primaryAccent
                 }
@@ -197,7 +196,7 @@ private fun CompactMeterRibbon(
 
         Text(
             text = String.format(Locale.US, "GR %4.1fdB", metering.limiterGainReductionDb),
-            color = if (metering.limiterGainReductionDb < -0.1f) StudioSignalRed else StudioTextSecondary,
+            color = if (metering.limiterGainReductionDb < -0.1f) StudioCyan else StudioTextSecondary,
             fontFamily = JetBrainsMonoFontFamily,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
@@ -298,14 +297,14 @@ private fun StandardMeterBridge(
                     val fraction = (grAbs / 12f).coerceIn(0f, 1f)
                     val barWidth = size.width * fraction
                     drawRect(
-                        color = StudioSignalRed,
+                        color = StudioCyan,
                         topLeft = Offset(size.width - barWidth, 0f),
                         size = Size(barWidth, size.height)
                     )
                 }
                 Text(
                     text = String.format(Locale.US, "%5.1f dB", metering.limiterGainReductionDb),
-                    color = if (metering.limiterGainReductionDb < -0.1f) StudioSignalRed else StudioTextSecondary,
+                    color = if (metering.limiterGainReductionDb < -0.1f) StudioCyan else StudioTextSecondary,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -449,7 +448,7 @@ private fun ExpandedHiFiMeterBridge(
                     )
                     Text(
                         text = String.format(Locale.US, "%5.1f dB", metering.limiterGainReductionDb),
-                        color = if (metering.limiterGainReductionDb < -0.1f) StudioSignalRed else StudioTextPrimary,
+                        color = if (metering.limiterGainReductionDb < -0.1f) StudioCyan else StudioTextPrimary,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -467,7 +466,7 @@ private fun ExpandedHiFiMeterBridge(
                     val fraction = (grAbs / 12f).coerceIn(0f, 1f)
                     val barWidth = size.width * fraction
                     drawRect(
-                        color = StudioSignalRed,
+                        color = StudioCyan,
                         topLeft = Offset(size.width - barWidth, 0f),
                         size = Size(barWidth, size.height)
                     )
@@ -517,7 +516,7 @@ private fun StereoChannelLedRow(
             for (i in 0 until segments) {
                 val segRatio = i.toFloat() / segments
                 val segColor = when {
-                    segRatio > 0.92f -> StudioSignalRed
+                    segRatio > 0.92f -> StudioCyan
                     segRatio > 0.76f -> StudioPurple
                     segRatio > 0.45f -> primaryAccent
                     else -> StudioGreenMeter
@@ -767,7 +766,7 @@ private fun SpectrumWithAutoEqCanvas(
 
                 if (b == 0) eqPath.moveTo(x, y) else eqPath.lineTo(x, y)
 
-                val nodeColor = if (gainDb >= 0f) StudioPurple else StudioSignalRed
+                val nodeColor = if (gainDb >= 0f) StudioPurple else StudioCyan
                 drawLine(
                     color = nodeColor.copy(alpha = 0.75f),
                     start = Offset(x, midY),
@@ -801,7 +800,7 @@ private fun SpectrumWithAutoEqCanvas(
                     val dynGain = metering.dynamicEqGainsDb.getOrElse(idx) { 0f }
                     val gainColor = when {
                         dynGain > 0.15f -> StudioPurple
-                        dynGain < -0.15f -> StudioSignalRed
+                        dynGain < -0.15f -> StudioCyan
                         else -> StudioTextSecondary
                     }
                     Text(
