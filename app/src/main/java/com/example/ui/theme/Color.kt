@@ -7,12 +7,20 @@ val StudioCardAnthracite = Color(0xFF10131C)
 val StudioSurfaceElevated = Color(0xFF171B26)
 val StudioSurfaceGlass = Color(0xFF1E2333)
 val StudioBorderSubtle = Color(0xFF23293A)
-val StudioBorderHighlight = Color(0xFF343E57)
+val StudioBorderHighlight = Color(0xFF363F59)
 
 val StudioCyan = Color(0xFF00E5FF)
 val StudioCyanDim = Color(0xFF005B68)
-val StudioAmber = Color(0xFFFFB300)
-val StudioAmberDim = Color(0xFF5C4000)
+
+// Vibrant Electric Purple replacing the previous yellow/amber accent
+val StudioPurple = Color(0xFFB366FF)
+val StudioPurpleBright = Color(0xFFD580FF)
+val StudioPurpleDim = Color(0xFF3D1A66)
+
+// Alias kept pointing to StudioPurple so all boost/highlight accents render in Purple
+val StudioAmber = StudioPurple
+val StudioAmberDim = StudioPurpleDim
+
 val StudioSignalRed = Color(0xFFFF2A54)
 val StudioGreenMeter = Color(0xFF00E676)
 

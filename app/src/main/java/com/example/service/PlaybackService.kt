@@ -15,57 +15,30 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.example.data.DspPreferencesRepository
 import com.example.dsp.CustomDspAudioProcessor
 import com.example.ui.MainActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 
 /**
- * Shared singleton bridge ensuring that the MediaSessionService's ExoPlayer AudioSink
- * and the UI ViewModel observe and control the exact same [CustomDspAudioProcessor] instance.
+ * Shared singleton bridge ensuring that the MediaSessionService and PlayerViewModel
+ * share a single deterministic [ExoPlayer] and [CustomDspAudioProcessor] instance
+ * without IPC deadlocks or dual-AudioSink conflicts.
  */
 @OptIn(UnstableApi::class)
 object DspEngineHolder {
     val processor: CustomDspAudioProcessor = CustomDspAudioProcessor()
-}
 
-@OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+    @Volatile
+    private var sharedPlayer: ExoPlayer? = null
 
-    private var mediaSession: MediaSession? = null
-    private var exoPlayer: ExoPlayer? = null
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var preferencesRepository: DspPreferencesRepository
+    @Synchronized
+    fun getOrCreatePlayer(context: Context): ExoPlayer {
+        val existing = sharedPlayer
+        if (existing != null) return existing
 
-    override fun onCreate() {
-        super.onCreate()
-        preferencesRepository = DspPreferencesRepository(applicationContext)
+        val appContext = context.applicationContext
+        val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
 
-        val dspProcessor = DspEngineHolder.processor
-
-        // Observe persisted DSP states so background playback always applies the active settings
-        serviceScope.launch {
-            preferencesRepository.autoEqFlow.collectLatest { state ->
-                dspProcessor.updateAutoEqState(state)
-            }
-        }
-        serviceScope.launch {
-            preferencesRepository.staticEqFlow.collectLatest { state ->
-                dspProcessor.updateStaticEqState(state)
-            }
-        }
-        serviceScope.launch {
-            preferencesRepository.dynamicsFlow.collectLatest { state ->
-                dspProcessor.updateDynamicsState(state)
-            }
-        }
-
-        val renderersFactory = object : DefaultRenderersFactory(this) {
+        val renderersFactory = object : DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -74,7 +47,7 @@ class PlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(true)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(dspProcessor))
+                    .setAudioProcessors(arrayOf(processor))
                     .build()
             }
         }
@@ -84,13 +57,26 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-        val player = ExoPlayer.Builder(this, renderersFactory)
+        val created = ExoPlayer.Builder(appContext, renderersFactory)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NONE)
             .setUsePlatformDiagnostics(!isRobolectric)
             .build()
+
+        sharedPlayer = created
+        return created
+    }
+}
+
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+
+    private var mediaSession: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val player = DspEngineHolder.getOrCreatePlayer(applicationContext)
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -102,11 +88,17 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, player)
-            .setSessionActivity(sessionActivityPendingIntent)
-            .build()
+        // Release any previous MediaSession bound to the shared player before re-creating
+        try {
+            mediaSession?.release()
+        } catch (_: Throwable) {
+        }
 
-        exoPlayer = player
+        mediaSession = runCatching {
+            MediaSession.Builder(this, player)
+                .setSessionActivity(sessionActivityPendingIntent)
+                .build()
+        }.getOrNull()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -121,13 +113,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        serviceScope.cancel()
         mediaSession?.run {
-            player.release()
             release()
             mediaSession = null
         }
-        exoPlayer = null
         super.onDestroy()
     }
 }

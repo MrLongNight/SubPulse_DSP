@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.DspPreferencesRepository
 import com.example.dsp.AudioTrackItem
 import com.example.dsp.AutoEqState
@@ -114,7 +115,7 @@ fun DspRackSection(
     dynamicsState: DynamicsState,
     autoEqState: AutoEqState,
     staticEqState: StaticEqState,
-    metering: MeteringData,
+    meteringFlow: kotlinx.coroutines.flow.StateFlow<MeteringData>,
     tracks: List<AudioTrackItem>,
     currentTrack: AudioTrackItem?,
     displaySize: UiModuleSize = UiModuleSize.STANDARD,
@@ -167,7 +168,6 @@ fun DspRackSection(
         modifier = modifier
             .fillMaxWidth()
             .border(1.dp, StudioBorderSubtle, RoundedCornerShape(16.dp))
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Pill-Style 4-Tab Bar (LOUDNESS | AUTO-EQ | STATIC EQ | LIBRARY)
@@ -219,7 +219,7 @@ fun DspRackSection(
                     )
                     DspRackTab.AUTO_EQ -> AutoEqControlPanel(
                         state = autoEqState,
-                        liveDynamicGainsDb = metering.dynamicEqGainsDb,
+                        meteringFlow = meteringFlow,
                         isCompactMode = isCompactMode,
                         forceExpandAll = forceExpandAll,
                         primaryAccent = primaryAccent,
@@ -625,7 +625,7 @@ private fun LoudnessControlPanel(
 @Composable
 private fun AutoEqControlPanel(
     state: AutoEqState,
-    liveDynamicGainsDb: FloatArray,
+    meteringFlow: kotlinx.coroutines.flow.StateFlow<MeteringData>,
     isCompactMode: Boolean,
     forceExpandAll: Boolean,
     primaryAccent: Color,
@@ -658,42 +658,11 @@ private fun AutoEqControlPanel(
             switchTestTag = "autoeq_bypass_switch"
         )
 
-        // Live 5-Band Dynamic Delta Readout Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(StudioOledBlack)
-                .border(1.dp, StudioBorderSubtle, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            val shortFreqs = listOf("32Hz SUB", "75Hz KICK", "250Hz BODY", "1.2kHz MID", "10kHz AIR")
-            for (i in 0 until 5) {
-                val delta = liveDynamicGainsDb.getOrElse(i) { 0f }
-                val c = when {
-                    delta > 0.15f -> StudioAmber
-                    delta < -0.15f -> StudioSignalRed
-                    else -> primaryAccent
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = shortFreqs[i],
-                        color = StudioTextSecondary,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.sp
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = String.format(Locale.US, "%+4.1fdB", delta),
-                        color = c,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        }
+        // Live 5-Band Dynamic Delta Readout Bar (collects meteringFlow locally so sliders don't recompose)
+        AutoEqLiveDeltaBar(
+            meteringFlow = meteringFlow,
+            primaryAccent = primaryAccent
+        )
 
         // Essential Macro Controls (Spectral Tilt + Reactivity)
         Column(
@@ -802,6 +771,50 @@ private fun AutoEqControlPanel(
                     onValueChange = {
                         onUpdateParams(state.maxDynamicBoostDb, state.maxDynamicCutDb, state.spectralTiltDb, state.reactivitySpeedMs, it)
                     }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoEqLiveDeltaBar(
+    meteringFlow: kotlinx.coroutines.flow.StateFlow<MeteringData>,
+    primaryAccent: Color
+) {
+    val metering by meteringFlow.collectAsStateWithLifecycle()
+    val liveDynamicGainsDb = metering.dynamicEqGainsDb
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StudioOledBlack)
+            .border(1.dp, StudioBorderSubtle, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        val shortFreqs = listOf("32Hz SUB", "75Hz KICK", "250Hz BODY", "1.2kHz MID", "10kHz AIR")
+        for (i in 0 until 5) {
+            val delta = liveDynamicGainsDb.getOrElse(i) { 0f }
+            val c = when {
+                delta > 0.15f -> StudioAmber
+                delta < -0.15f -> StudioSignalRed
+                else -> primaryAccent
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = shortFreqs[i],
+                    color = StudioTextSecondary,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 9.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = String.format(Locale.US, "%+4.1fdB", delta),
+                    color = c,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
                 )
             }
         }

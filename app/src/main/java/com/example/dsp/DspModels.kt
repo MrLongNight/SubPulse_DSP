@@ -48,8 +48,8 @@ enum class UiWorkspaceProfile(val displayName: String, val tagline: String) {
 }
 
 enum class StudioAccentTheme(val displayName: String) {
-    CYBER_CYAN("Studio Cyan & Amber"),
-    ANALOG_AMBER("Vacuum Tube Gold"),
+    CYBER_CYAN("Cyan & Neon Purple"),
+    ANALOG_AMBER("Royal Studio Purple"),
     PURE_MONOCHROME("Minimal Monochrome")
 }
 

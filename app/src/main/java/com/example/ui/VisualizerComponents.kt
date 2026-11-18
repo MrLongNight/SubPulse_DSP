@@ -1,8 +1,5 @@
 package com.example.ui
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dsp.AutoEqState
 import com.example.dsp.DspRackTab
 import com.example.dsp.DynamicsState
@@ -55,18 +54,18 @@ import com.example.dsp.VisualizerMode
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
-import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioBorderSubtle
 import com.example.ui.theme.StudioCardAnthracite
 import com.example.ui.theme.StudioCyan
 import com.example.ui.theme.StudioGreenMeter
 import com.example.ui.theme.StudioOledBlack
+import com.example.ui.theme.StudioPurple
 import com.example.ui.theme.StudioSignalRed
 import com.example.ui.theme.StudioSurfaceElevated
-import com.example.ui.theme.StudioSurfaceGlass
 import com.example.ui.theme.StudioTextMuted
 import com.example.ui.theme.StudioTextPrimary
 import com.example.ui.theme.StudioTextSecondary
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
@@ -76,23 +75,23 @@ import kotlin.math.sin
 
 /**
  * Adaptive Precision dBFS Peak/RMS & AGC Telemetry Module.
- * Scales seamlessly between COMPACT (slim ribbon), STANDARD (dual stereo meters),
- * and EXPANDED (full HiFi Nerd mastering bridge).
+ * Collects [meteringFlow] locally so 45-fps updates never recompose parent layouts.
  */
 @Composable
 fun PrecisionMeterBar(
-    metering: MeteringData,
+    meteringFlow: StateFlow<MeteringData>,
     displaySize: UiModuleSize = UiModuleSize.STANDARD,
     primaryAccent: Color = StudioCyan,
     modifier: Modifier = Modifier
 ) {
+    val metering by meteringFlow.collectAsStateWithLifecycle()
+
     Surface(
         color = StudioCardAnthracite,
         shape = RoundedCornerShape(16.dp),
         modifier = modifier
             .fillMaxWidth()
             .border(1.dp, StudioBorderSubtle, RoundedCornerShape(16.dp))
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             .testTag("precision_meter_bar")
     ) {
         when (displaySize) {
@@ -125,7 +124,6 @@ private fun CompactMeterRibbon(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Mini Stereo Peak Bar + Peak Value
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -148,7 +146,7 @@ private fun CompactMeterRibbon(
                 val norm = ((maxPeak + 60f) / 60f).coerceIn(0f, 1f)
                 val barColor = when {
                     norm > 0.92f -> StudioSignalRed
-                    norm > 0.75f -> StudioAmber
+                    norm > 0.75f -> StudioPurple
                     else -> primaryAccent
                 }
                 drawRoundRect(
@@ -166,14 +164,13 @@ private fun CompactMeterRibbon(
             )
         }
 
-        // AGC Gain + Frozen badge
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = String.format(Locale.US, "AGC %+4.1fdB", metering.currentAgcGainDb),
-                color = if (metering.currentAgcGainDb > 0.2f) StudioAmber else primaryAccent,
+                color = if (metering.currentAgcGainDb > 0.2f) StudioPurple else primaryAccent,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -182,13 +179,13 @@ private fun CompactMeterRibbon(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
-                    .background(if (metering.isAgcFrozen) StudioAmber.copy(alpha = 0.2f) else StudioSurfaceElevated)
+                    .background(if (metering.isAgcFrozen) StudioPurple.copy(alpha = 0.22f) else StudioSurfaceElevated)
                     .padding(horizontal = 5.dp, vertical = 2.dp)
                     .testTag("agc_frozen_indicator")
             ) {
                 Text(
                     text = if (metering.isAgcFrozen) "FROZEN" else "AUTO",
-                    color = if (metering.isAgcFrozen) StudioAmber else StudioTextMuted,
+                    color = if (metering.isAgcFrozen) StudioPurple else StudioTextMuted,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold
@@ -198,7 +195,6 @@ private fun CompactMeterRibbon(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // Limiter GR
         Text(
             text = String.format(Locale.US, "GR %4.1fdB", metering.limiterGainReductionDb),
             color = if (metering.limiterGainReductionDb < -0.1f) StudioSignalRed else StudioTextSecondary,
@@ -252,7 +248,7 @@ private fun StandardMeterBridge(
                 )
                 Text(
                     text = String.format(Locale.US, "%+5.1f dB", metering.currentAgcGainDb),
-                    color = if (metering.currentAgcGainDb > 0.2f) StudioAmber else primaryAccent,
+                    color = if (metering.currentAgcGainDb > 0.2f) StudioPurple else primaryAccent,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -261,10 +257,10 @@ private fun StandardMeterBridge(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (metering.isAgcFrozen) StudioAmber.copy(alpha = 0.22f) else StudioSurfaceElevated)
+                        .background(if (metering.isAgcFrozen) StudioPurple.copy(alpha = 0.22f) else StudioSurfaceElevated)
                         .border(
                             1.dp,
-                            if (metering.isAgcFrozen) StudioAmber else StudioBorderSubtle,
+                            if (metering.isAgcFrozen) StudioPurple else StudioBorderSubtle,
                             RoundedCornerShape(6.dp)
                         )
                         .padding(horizontal = 7.dp, vertical = 2.dp)
@@ -272,7 +268,7 @@ private fun StandardMeterBridge(
                 ) {
                     Text(
                         text = if (metering.isAgcFrozen) "FROZEN" else "TRACKING",
-                        color = if (metering.isAgcFrozen) StudioAmber else StudioTextMuted,
+                        color = if (metering.isAgcFrozen) StudioPurple else StudioTextMuted,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold
@@ -343,7 +339,7 @@ private fun ExpandedHiFiMeterBridge(
             )
             Text(
                 text = String.format(Locale.US, "SUB 20-80Hz: %5.1f dBFS", metering.subBassEnergyDb),
-                color = StudioAmber,
+                color = StudioPurple,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp
@@ -365,7 +361,6 @@ private fun ExpandedHiFiMeterBridge(
             primaryAccent = primaryAccent
         )
 
-        // dBFS Scale Markers
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -382,12 +377,10 @@ private fun ExpandedHiFiMeterBridge(
             }
         }
 
-        // Expanded Telemetry Readout Cards
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Card 1: K-Weighted AGC Gain
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -411,13 +404,13 @@ private fun ExpandedHiFiMeterBridge(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(if (metering.isAgcFrozen) StudioAmber.copy(alpha = 0.22f) else StudioSurfaceElevated)
+                            .background(if (metering.isAgcFrozen) StudioPurple.copy(alpha = 0.22f) else StudioSurfaceElevated)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                             .testTag("agc_frozen_indicator")
                     ) {
                         Text(
                             text = if (metering.isAgcFrozen) "FROZEN" else "TRACKING",
-                            color = if (metering.isAgcFrozen) StudioAmber else primaryAccent,
+                            color = if (metering.isAgcFrozen) StudioPurple else primaryAccent,
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
@@ -426,7 +419,7 @@ private fun ExpandedHiFiMeterBridge(
                 }
                 Text(
                     text = String.format(Locale.US, "%+5.1f dB", metering.currentAgcGainDb),
-                    color = if (metering.currentAgcGainDb >= 0f) StudioAmber else primaryAccent,
+                    color = if (metering.currentAgcGainDb >= 0f) StudioPurple else primaryAccent,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -434,7 +427,6 @@ private fun ExpandedHiFiMeterBridge(
                 )
             }
 
-            // Card 2: True-Stereo Brickwall Limiter Attenuation
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -526,7 +518,7 @@ private fun StereoChannelLedRow(
                 val segRatio = i.toFloat() / segments
                 val segColor = when {
                     segRatio > 0.92f -> StudioSignalRed
-                    segRatio > 0.76f -> StudioAmber
+                    segRatio > 0.76f -> StudioPurple
                     segRatio > 0.45f -> primaryAccent
                     else -> StudioGreenMeter
                 }
@@ -558,12 +550,12 @@ private fun StereoChannelLedRow(
 }
 
 /**
- * Adaptive Realtime Audio Visualizer Module (2048-FFT Spectrum + Auto-EQ overlay, Scope, Club Pulse, Off).
- * Dynamically adjusts its height and detail density according to [displaySize].
+ * Adaptive Realtime Audio Visualizer Module.
+ * Collects [meteringFlow] locally inside the Canvas branch so surrounding UI never recomposes.
  */
 @Composable
 fun SwitchableVisualizerArea(
-    metering: MeteringData,
+    meteringFlow: StateFlow<MeteringData>,
     mode: VisualizerMode,
     isUiActive: Boolean,
     onModeCycle: (VisualizerMode) -> Unit,
@@ -584,11 +576,9 @@ fun SwitchableVisualizerArea(
             .fillMaxWidth()
             .height(targetHeight)
             .border(1.dp, StudioBorderSubtle, RoundedCornerShape(16.dp))
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             .testTag("visualizer_container")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Clean Header Bar with Mode Switcher Pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -654,7 +644,6 @@ fun SwitchableVisualizerArea(
                 }
             }
 
-            // Visualizer Canvas Area
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -684,6 +673,7 @@ fun SwitchableVisualizerArea(
                         }
                     }
                 } else {
+                    val metering by meteringFlow.collectAsStateWithLifecycle()
                     when (mode) {
                         VisualizerMode.SPECTRUM_AUTO_EQ -> SpectrumWithAutoEqCanvas(
                             metering = metering,
@@ -741,9 +731,9 @@ private fun SpectrumWithAutoEqCanvas(
                 val y = h - barH
 
                 val barColor = if (i < 12) {
-                    primaryAccent.copy(alpha = 0.92f)
+                    StudioPurple.copy(alpha = 0.92f)
                 } else {
-                    primaryAccent.copy(alpha = 0.68f)
+                    primaryAccent.copy(alpha = 0.72f)
                 }
 
                 drawRoundRect(
@@ -758,11 +748,11 @@ private fun SpectrumWithAutoEqCanvas(
                 )
             }
 
-            // Dynamic Auto-EQ live curve overlay (5 anchor bands: 32Hz, 75Hz, 250Hz, 1.2kHz, 10kHz)
+            // Dynamic Auto-EQ live curve overlay in vibrant Neon Purple
             val anchorXFractions = floatArrayOf(0.07f, 0.19f, 0.37f, 0.59f, 0.89f)
             val midY = h * 0.5f
             drawLine(
-                color = StudioAmber.copy(alpha = 0.28f),
+                color = StudioPurple.copy(alpha = 0.32f),
                 start = Offset(0f, midY),
                 end = Offset(w, midY),
                 strokeWidth = 1.2f
@@ -777,9 +767,9 @@ private fun SpectrumWithAutoEqCanvas(
 
                 if (b == 0) eqPath.moveTo(x, y) else eqPath.lineTo(x, y)
 
-                val nodeColor = if (gainDb >= 0f) StudioAmber else StudioSignalRed
+                val nodeColor = if (gainDb >= 0f) StudioPurple else StudioSignalRed
                 drawLine(
-                    color = nodeColor.copy(alpha = 0.72f),
+                    color = nodeColor.copy(alpha = 0.75f),
                     start = Offset(x, midY),
                     end = Offset(x, y),
                     strokeWidth = 3.5f,
@@ -794,7 +784,7 @@ private fun SpectrumWithAutoEqCanvas(
 
             drawPath(
                 path = eqPath,
-                color = StudioAmber,
+                color = StudioPurple,
                 style = Stroke(width = 2.4f, cap = StrokeCap.Round)
             )
         }
@@ -810,7 +800,7 @@ private fun SpectrumWithAutoEqCanvas(
                 listOf("32Hz", "75Hz", "250Hz", "1.2kHz", "10kHz").forEachIndexed { idx, freq ->
                     val dynGain = metering.dynamicEqGainsDb.getOrElse(idx) { 0f }
                     val gainColor = when {
-                        dynGain > 0.15f -> StudioAmber
+                        dynGain > 0.15f -> StudioPurple
                         dynGain < -0.15f -> StudioSignalRed
                         else -> StudioTextSecondary
                     }
@@ -878,7 +868,7 @@ private fun ClubPulseCanvas(
             brush = Brush.radialGradient(
                 colors = listOf(
                     primaryAccent.copy(alpha = 0.35f * subNorm),
-                    StudioAmber.copy(alpha = 0.18f * peakNorm),
+                    StudioPurple.copy(alpha = 0.22f * peakNorm),
                     Color.Transparent
                 ),
                 center = center,
@@ -900,7 +890,7 @@ private fun ClubPulseCanvas(
             val ex = center.x + cos(angle) * outerR
             val ey = center.y + sin(angle) * outerR
             drawLine(
-                color = if (i < 6) StudioAmber else primaryAccent,
+                color = if (i < 6) StudioPurple else primaryAccent,
                 start = Offset(sx, sy),
                 end = Offset(ex, ey),
                 strokeWidth = 3f,
@@ -919,15 +909,12 @@ private fun ClubPulseCanvas(
 
 /**
  * Quick DSP Signal Chain Status Strip Module (`QUICK_DSP_STRIP`).
- * Gives users a clean, uncluttered overview of the 3 decoupled DSP layers with one-tap bypass
- * and instant navigation to the corresponding rack tab.
  */
 @Composable
 fun QuickDspChainStrip(
     autoEqState: AutoEqState,
     staticEqState: StaticEqState,
     dynamicsState: DynamicsState,
-    metering: MeteringData,
     displaySize: UiModuleSize,
     primaryAccent: Color,
     onToggleAutoEq: (Boolean) -> Unit,
@@ -975,16 +962,10 @@ fun QuickDspChainStrip(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Stage 1: Dynamic Auto-EQ Pill
-                val maxAutoDelta = metering.dynamicEqGainsDb.maxByOrNull { abs(it) } ?: 0f
                 QuickStageCard(
                     stageNumber = "01",
                     title = "AUTO-EQ",
-                    presetOrMetric = if (displaySize == UiModuleSize.COMPACT) {
-                        String.format(Locale.US, "%+.1fdB", maxAutoDelta)
-                    } else {
-                        autoEqState.presetName
-                    },
+                    presetOrMetric = autoEqState.presetName,
                     enabled = autoEqState.enabled,
                     accentColor = primaryAccent,
                     displaySize = displaySize,
@@ -993,32 +974,22 @@ fun QuickDspChainStrip(
                     modifier = Modifier.weight(1f)
                 )
 
-                // Stage 2: Static Parametric EQ Pill
                 QuickStageCard(
                     stageNumber = "02",
                     title = "STATIC EQ",
-                    presetOrMetric = if (displaySize == UiModuleSize.COMPACT) {
-                        staticEqState.presetName.take(10)
-                    } else {
-                        staticEqState.presetName
-                    },
+                    presetOrMetric = staticEqState.presetName,
                     enabled = staticEqState.enabled,
-                    accentColor = StudioAmber,
+                    accentColor = StudioPurple,
                     displaySize = displaySize,
                     onToggle = { onToggleStaticEq(!staticEqState.enabled) },
                     onCardClick = { onJumpToTab(DspRackTab.STATIC_EQ) },
                     modifier = Modifier.weight(1f)
                 )
 
-                // Stage 3 & 4: Loudness AGC & Brickwall Limiter Pill
                 QuickStageCard(
                     stageNumber = "03",
                     title = "LOUDNESS",
-                    presetOrMetric = if (displaySize == UiModuleSize.COMPACT) {
-                        String.format(Locale.US, "%+.1fdB", metering.currentAgcGainDb)
-                    } else {
-                        dynamicsState.presetName
-                    },
+                    presetOrMetric = dynamicsState.presetName,
                     enabled = dynamicsState.enabled,
                     accentColor = primaryAccent,
                     displaySize = displaySize,
@@ -1069,10 +1040,9 @@ private fun QuickStageCard(
                 maxLines = 1
             )
 
-            // Status Dot / Quick Power Toggle
             Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
                     .background(if (enabled) accentColor.copy(alpha = 0.22f) else StudioCardAnthracite)
                     .border(1.dp, if (enabled) accentColor else StudioTextMuted, CircleShape)

@@ -11,9 +11,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -93,12 +90,12 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PlusJakartaFontFamily
 import com.example.ui.theme.SpaceGroteskFontFamily
-import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioBorderHighlight
 import com.example.ui.theme.StudioBorderSubtle
 import com.example.ui.theme.StudioCardAnthracite
 import com.example.ui.theme.StudioCyan
 import com.example.ui.theme.StudioOledBlack
+import com.example.ui.theme.StudioPurple
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.StudioTextMuted
 import com.example.ui.theme.StudioTextPrimary
@@ -147,7 +144,9 @@ fun SubPulseDspStudioScreen(
         }
     }
 
-    val metering by viewModel.meteringState.collectAsStateWithLifecycle()
+    // Notice: viewModel.meteringState is NOT collected here at the root screen!
+    // It is passed as a StateFlow down to PrecisionMeterBar & SwitchableVisualizerArea so 45-fps
+    // metering updates never cause LazyColumn or sliders/buttons to recompose.
     val visualizerMode by viewModel.visualizerMode.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val dynamicsState by viewModel.dynamicsState.collectAsStateWithLifecycle()
@@ -165,18 +164,16 @@ fun SubPulseDspStudioScreen(
 
     val primaryAccent = when (workspaceState.accentTheme) {
         StudioAccentTheme.CYBER_CYAN -> StudioCyan
-        StudioAccentTheme.ANALOG_AMBER -> StudioAmber
+        StudioAccentTheme.ANALOG_AMBER -> StudioPurple
         StudioAccentTheme.PURE_MONOCHROME -> StudioTextPrimary
     }
 
-    // SAF Audio File Picker
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         viewModel.onAudioFilesPicked(uris)
     }
 
-    // SAF Folder Picker for full DJ-set directories
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
@@ -185,7 +182,6 @@ fun SubPulseDspStudioScreen(
         }
     }
 
-    // Runtime permission launcher for MediaStore local scan
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -205,7 +201,6 @@ fun SubPulseDspStudioScreen(
         audioPermissionLauncher.launch(permission)
     }
 
-    // Settings & Workspace Customizer Modal
     if (isSettingsOpen) {
         WorkspaceSettingsDialog(
             workspaceState = workspaceState,
@@ -229,7 +224,7 @@ fun SubPulseDspStudioScreen(
                 Brush.verticalGradient(
                     colors = listOf(
                         StudioOledBlack,
-                        Color(0xFF0A0D14),
+                        Color(0xFF0B0D16),
                         StudioOledBlack
                     )
                 )
@@ -242,7 +237,6 @@ fun SubPulseDspStudioScreen(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Sleek Top Studio Bar with Quick Profile Switcher, Layout Edit Toggle & Settings Menu Button
             StudioTopHeaderBar(
                 activeProfile = workspaceState.profile,
                 isLayoutEditMode = isLayoutEditMode,
@@ -252,18 +246,15 @@ fun SubPulseDspStudioScreen(
                 onOpenSettings = { viewModel.setSettingsOpen(true) }
             )
 
-            // 2. Live On-Screen Edit Mode Banner (Drag & Drop / Resize / Hide instructions + Hidden Modules restore bar)
             AnimatedVisibility(visible = isLayoutEditMode) {
                 LiveEditModeToolbar(
                     allModules = workspaceState.modules,
                     primaryAccent = primaryAccent,
                     onRestoreModule = { viewModel.setModuleVisibility(it, true) },
-                    onSelectProfile = { viewModel.applyWorkspaceProfile(it) },
-                    onDoneEditing = { viewModel.setLayoutEditMode(false) }
+                    onSelectProfile = { viewModel.applyWorkspaceProfile(it) }
                 )
             }
 
-            // 3. Modular Drag-and-Drop Workspace List
             val visibleModules = remember(workspaceState.modules) {
                 workspaceState.modules.filter { it.visible }
             }
@@ -273,13 +264,13 @@ fun SubPulseDspStudioScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .testTag("modular_workspace_list"),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 itemsIndexed(
                     items = visibleModules,
                     key = { _, item -> item.id.name }
-                ) { visibleIndex, moduleConfig ->
+                ) { _, moduleConfig ->
                     val globalIndex = workspaceState.modules.indexOfFirst { it.id == moduleConfig.id }
 
                     EditableWorkspaceModuleWrapper(
@@ -295,13 +286,13 @@ fun SubPulseDspStudioScreen(
                     ) {
                         when (moduleConfig.id) {
                             UiModuleId.PRECISION_METER -> PrecisionMeterBar(
-                                metering = metering,
+                                meteringFlow = viewModel.meteringState,
                                 displaySize = moduleConfig.size,
                                 primaryAccent = primaryAccent
                             )
 
                             UiModuleId.VISUALIZER -> SwitchableVisualizerArea(
-                                metering = metering,
+                                meteringFlow = viewModel.meteringState,
                                 mode = visualizerMode,
                                 isUiActive = isUiActive,
                                 displaySize = moduleConfig.size,
@@ -313,7 +304,6 @@ fun SubPulseDspStudioScreen(
                                 autoEqState = autoEqState,
                                 staticEqState = staticEqState,
                                 dynamicsState = dynamicsState,
-                                metering = metering,
                                 displaySize = moduleConfig.size,
                                 primaryAccent = primaryAccent,
                                 onToggleAutoEq = { viewModel.toggleAutoEqEnabled(it) },
@@ -321,7 +311,6 @@ fun SubPulseDspStudioScreen(
                                 onToggleDynamics = { viewModel.toggleDynamicsEnabled(it) },
                                 onJumpToTab = { tab ->
                                     viewModel.selectTab(tab)
-                                    // Ensure DSP Rack is visible if user taps a quick stage card
                                     viewModel.setModuleVisibility(UiModuleId.DSP_RACK, true)
                                 }
                             )
@@ -347,7 +336,7 @@ fun SubPulseDspStudioScreen(
                                 dynamicsState = dynamicsState,
                                 autoEqState = autoEqState,
                                 staticEqState = staticEqState,
-                                metering = metering,
+                                meteringFlow = viewModel.meteringState,
                                 tracks = tracks,
                                 currentTrack = currentTrack,
                                 displaySize = moduleConfig.size,
@@ -415,10 +404,6 @@ fun SubPulseDspStudioScreen(
     }
 }
 
-/**
- * Top Studio Header Bar with App Identity, One-Tap Profile Switcher (Minimal / Balanced / HiFi Nerd),
- * On-Screen Layout Drag & Drop Toggle, and Settings Menu Button.
- */
 @Composable
 private fun StudioTopHeaderBar(
     activeProfile: UiWorkspaceProfile,
@@ -435,7 +420,6 @@ private fun StudioTopHeaderBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Brand Identity + Quick Profile Cycle Pill
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -445,14 +429,14 @@ private fun StudioTopHeaderBar(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(primaryAccent.copy(alpha = 0.16f))
-                    .border(1.dp, primaryAccent.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+                    .background(StudioPurple.copy(alpha = 0.18f))
+                    .border(1.dp, StudioPurple.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.GraphicEq,
                     contentDescription = null,
-                    tint = primaryAccent,
+                    tint = StudioPurple,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -465,51 +449,44 @@ private fun StudioTopHeaderBar(
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                val nextProfile = when (activeProfile) {
+                    UiWorkspaceProfile.SUPER_MINIMAL -> UiWorkspaceProfile.BALANCED_CLUB
+                    UiWorkspaceProfile.BALANCED_CLUB -> UiWorkspaceProfile.HIFI_NERD
+                    UiWorkspaceProfile.HIFI_NERD -> UiWorkspaceProfile.SUPER_MINIMAL
+                    UiWorkspaceProfile.CUSTOM -> UiWorkspaceProfile.BALANCED_CLUB
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(StudioSurfaceElevated)
+                        .border(1.dp, StudioBorderSubtle, RoundedCornerShape(6.dp))
+                        .clickable { onSelectProfile(nextProfile) }
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .testTag("btn_cycle_workspace_profile")
                 ) {
-                    val nextProfile = when (activeProfile) {
-                        UiWorkspaceProfile.SUPER_MINIMAL -> UiWorkspaceProfile.BALANCED_CLUB
-                        UiWorkspaceProfile.BALANCED_CLUB -> UiWorkspaceProfile.HIFI_NERD
-                        UiWorkspaceProfile.HIFI_NERD -> UiWorkspaceProfile.SUPER_MINIMAL
-                        UiWorkspaceProfile.CUSTOM -> UiWorkspaceProfile.BALANCED_CLUB
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(StudioSurfaceElevated)
-                            .border(1.dp, StudioBorderSubtle, RoundedCornerShape(6.dp))
-                            .clickable { onSelectProfile(nextProfile) }
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                            .testTag("btn_cycle_workspace_profile")
-                    ) {
-                        Text(
-                            text = "MODE: ${activeProfile.displayName.uppercase()}",
-                            color = primaryAccent,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = "MODE: ${activeProfile.displayName.uppercase()}",
+                        color = StudioPurple,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
 
-        // Action Buttons: Layout Drag & Drop Edit Mode + Settings Menu
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Live Layout Customize Button
             Box(
                 modifier = Modifier
                     .height(38.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (isLayoutEditMode) primaryAccent else StudioCardAnthracite)
+                    .background(if (isLayoutEditMode) StudioPurple else StudioCardAnthracite)
                     .border(
                         1.dp,
-                        if (isLayoutEditMode) primaryAccent else StudioBorderSubtle,
+                        if (isLayoutEditMode) StudioPurple else StudioBorderSubtle,
                         RoundedCornerShape(10.dp)
                     )
                     .clickable { onToggleEditMode() }
@@ -524,7 +501,7 @@ private fun StudioTopHeaderBar(
                     Icon(
                         imageVector = if (isLayoutEditMode) Icons.Filled.Check else Icons.Filled.DashboardCustomize,
                         contentDescription = "Customize Layout",
-                        tint = if (isLayoutEditMode) StudioOledBlack else primaryAccent,
+                        tint = if (isLayoutEditMode) StudioOledBlack else StudioPurple,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -537,7 +514,6 @@ private fun StudioTopHeaderBar(
                 }
             }
 
-            // Settings Menu Gear Button
             IconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier
@@ -558,17 +534,12 @@ private fun StudioTopHeaderBar(
     }
 }
 
-/**
- * Floating toolbar displayed when Live Layout Edit Mode is active.
- * Lets users switch presets (Super Minimal / Balanced / HiFi Nerd) or re-enable hidden modules with 1 tap.
- */
 @Composable
 private fun LiveEditModeToolbar(
     allModules: List<UiModuleConfig>,
     primaryAccent: Color,
     onRestoreModule: (UiModuleId) -> Unit,
-    onSelectProfile: (UiWorkspaceProfile) -> Unit,
-    onDoneEditing: () -> Unit
+    onSelectProfile: (UiWorkspaceProfile) -> Unit
 ) {
     val hiddenModules = allModules.filter { !it.visible }
 
@@ -577,7 +548,7 @@ private fun LiveEditModeToolbar(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, primaryAccent, RoundedCornerShape(14.dp))
+            .border(1.dp, StudioPurple, RoundedCornerShape(14.dp))
             .testTag("live_edit_mode_toolbar")
     ) {
         Column(
@@ -591,7 +562,7 @@ private fun LiveEditModeToolbar(
             ) {
                 Text(
                     text = "DRAG & DROP LAYOUT EDITOR",
-                    color = primaryAccent,
+                    color = StudioPurple,
                     fontFamily = SpaceGroteskFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
@@ -604,7 +575,6 @@ private fun LiveEditModeToolbar(
                 )
             }
 
-            // Quick Profile Presets Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -635,12 +605,11 @@ private fun LiveEditModeToolbar(
                 }
             }
 
-            // Hidden Modules Tray (Tap to re-add to workspace)
             if (hiddenModules.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "HIDDEN ELEMENTS (TAP TO SHOW):",
-                        color = StudioAmber,
+                        color = StudioPurple,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp
@@ -658,7 +627,7 @@ private fun LiveEditModeToolbar(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(StudioOledBlack)
-                                    .border(1.dp, StudioAmber, RoundedCornerShape(8.dp))
+                                    .border(1.dp, StudioPurple, RoundedCornerShape(8.dp))
                                     .clickable { onRestoreModule(hidden.id) }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                                     .testTag("restore_module_${hidden.id.name.lowercase()}")
@@ -666,7 +635,7 @@ private fun LiveEditModeToolbar(
                                 Icon(
                                     imageVector = Icons.Filled.Add,
                                     contentDescription = null,
-                                    tint = StudioAmber,
+                                    tint = StudioPurple,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
@@ -685,10 +654,6 @@ private fun LiveEditModeToolbar(
     }
 }
 
-/**
- * Wraps each workspace module so that in Live Layout Edit Mode, the user can
- * drag & drop the module vertically, resize it (S / M / L), or hide it directly on screen.
- */
 @Composable
 private fun EditableWorkspaceModuleWrapper(
     moduleConfig: UiModuleConfig,
@@ -702,158 +667,150 @@ private fun EditableWorkspaceModuleWrapper(
     onHideModule: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    if (!isEditMode) {
+        content()
+        return
+    }
+
     var dragOffsetY by remember(moduleConfig.id) { mutableFloatStateOf(0f) }
     var isDragging by remember(moduleConfig.id) { mutableStateOf(false) }
-    val dragThresholdPx = 160f
+    val dragThresholdPx = 140f
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .offset { IntOffset(0, dragOffsetY.roundToInt()) }
-            .then(
-                if (isEditMode) {
-                    Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(StudioSurfaceElevated.copy(alpha = 0.45f))
-                        .border(
-                            width = if (isDragging) 2.dp else 1.dp,
-                            color = if (isDragging) StudioAmber else primaryAccent.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(18.dp)
-                        )
-                        .padding(6.dp)
-                } else {
-                    Modifier
-                }
+            .clip(RoundedCornerShape(18.dp))
+            .background(StudioSurfaceElevated.copy(alpha = 0.45f))
+            .border(
+                width = if (isDragging) 2.dp else 1.dp,
+                color = if (isDragging) StudioPurple else primaryAccent.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(18.dp)
             )
+            .padding(6.dp)
     ) {
-        AnimatedVisibility(visible = isEditMode) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Drag Handle + Module Title
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .pointerInput(moduleConfig.id, canMoveUp, canMoveDown) {
-                            detectDragGestures(
-                                onDragStart = { isDragging = true },
-                                onDragEnd = {
-                                    isDragging = false
+                    .weight(1f)
+                    .pointerInput(moduleConfig.id, canMoveUp, canMoveDown) {
+                        detectDragGestures(
+                            onDragStart = { isDragging = true },
+                            onDragEnd = {
+                                isDragging = false
+                                dragOffsetY = 0f
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                dragOffsetY = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                dragOffsetY += dragAmount.y
+                                if (dragOffsetY > dragThresholdPx && canMoveDown) {
+                                    onMoveDown()
                                     dragOffsetY = 0f
-                                },
-                                onDragCancel = {
-                                    isDragging = false
+                                } else if (dragOffsetY < -dragThresholdPx && canMoveUp) {
+                                    onMoveUp()
                                     dragOffsetY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetY += dragAmount.y
-                                    if (dragOffsetY > dragThresholdPx && canMoveDown) {
-                                        onMoveDown()
-                                        dragOffsetY = 0f
-                                    } else if (dragOffsetY < -dragThresholdPx && canMoveUp) {
-                                        onMoveUp()
-                                        dragOffsetY = 0f
-                                    }
                                 }
+                            }
+                        )
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DragIndicator,
+                    contentDescription = "Drag to Reorder",
+                    tint = StudioPurple,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = moduleConfig.id.title.uppercase(),
+                    color = StudioTextPrimary,
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowUp,
+                    contentDescription = "Move Module Up",
+                    tint = if (canMoveUp) StudioTextPrimary else StudioTextMuted.copy(alpha = 0.3f),
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(StudioOledBlack)
+                        .clickable(enabled = canMoveUp) { onMoveUp() }
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Move Module Down",
+                    tint = if (canMoveDown) StudioTextPrimary else StudioTextMuted.copy(alpha = 0.3f),
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(StudioOledBlack)
+                        .clickable(enabled = canMoveDown) { onMoveDown() }
+                )
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StudioOledBlack)
+                        .border(1.dp, StudioBorderSubtle, RoundedCornerShape(8.dp))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    UiModuleSize.entries.forEach { sz ->
+                        val selected = moduleConfig.size == sz
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) StudioPurple else Color.Transparent)
+                                .clickable { onChangeSize(sz) }
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = sz.shortLabel,
+                                color = if (selected) StudioOledBlack else StudioTextSecondary,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
                             )
                         }
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DragIndicator,
-                        contentDescription = "Drag to Reorder",
-                        tint = primaryAccent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = moduleConfig.id.title.uppercase(),
-                        color = StudioTextPrimary,
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    }
                 }
 
-                // Controls: Up / Down + Size (S / M / L) + Hide
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(StudioOledBlack)
+                        .border(1.dp, StudioBorderSubtle, RoundedCornerShape(7.dp))
+                        .clickable { onHideModule() },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.KeyboardArrowUp,
-                        contentDescription = "Move Module Up",
-                        tint = if (canMoveUp) StudioTextPrimary else StudioTextMuted.copy(alpha = 0.3f),
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(StudioOledBlack)
-                            .clickable(enabled = canMoveUp) { onMoveUp() }
+                        imageVector = Icons.Filled.VisibilityOff,
+                        contentDescription = "Hide Module",
+                        tint = StudioPurple,
+                        modifier = Modifier.size(15.dp)
                     )
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Move Module Down",
-                        tint = if (canMoveDown) StudioTextPrimary else StudioTextMuted.copy(alpha = 0.3f),
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(StudioOledBlack)
-                            .clickable(enabled = canMoveDown) { onMoveDown() }
-                    )
-
-                    // S / M / L Size Picker
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(StudioOledBlack)
-                            .border(1.dp, StudioBorderSubtle, RoundedCornerShape(8.dp))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        UiModuleSize.entries.forEach { sz ->
-                            val selected = moduleConfig.size == sz
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (selected) primaryAccent else Color.Transparent)
-                                    .clickable { onChangeSize(sz) }
-                                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = sz.shortLabel,
-                                    color = if (selected) StudioOledBlack else StudioTextSecondary,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-
-                    // Hide Module Button
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(StudioOledBlack)
-                            .border(1.dp, StudioBorderSubtle, RoundedCornerShape(7.dp))
-                            .clickable { onHideModule() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.VisibilityOff,
-                            contentDescription = "Hide Module",
-                            tint = StudioAmber,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
                 }
             }
         }
@@ -862,11 +819,6 @@ private fun EditableWorkspaceModuleWrapper(
     }
 }
 
-/**
- * Adaptive DJ Transport & Player Module (`TRANSPORT_PLAYER`).
- * Supports COMPACT (minimalist bar), STANDARD (studio deck with -1m/-15s/+15s/+1m),
- * and EXPANDED (full HiFi DJ timecode deck).
- */
 @Composable
 private fun DjTransportModule(
     trackTitle: String,
@@ -888,7 +840,6 @@ private fun DjTransportModule(
         modifier = Modifier
             .fillMaxWidth()
             .border(1.dp, StudioBorderSubtle, RoundedCornerShape(16.dp))
-            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             .testTag("bottom_transport_bar")
     ) {
         Column(
@@ -913,7 +864,7 @@ private fun DjTransportModule(
                     )
                     Text(
                         text = "FLOAT32 BIT-PERFECT ENGINE",
-                        color = StudioAmber,
+                        color = StudioPurple,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp
@@ -921,7 +872,6 @@ private fun DjTransportModule(
                 }
             }
 
-            // Track Title & HH:MM:SS Timecode
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -962,7 +912,6 @@ private fun DjTransportModule(
                 )
             }
 
-            // Precision Seekbar
             val safeMax = durationMs.coerceAtLeast(1L).toFloat()
             val safeValue = currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat()
             Slider(
@@ -980,7 +929,6 @@ private fun DjTransportModule(
                     .testTag("transport_seekbar")
             )
 
-            // Transport Controls: Prev | -1m | -15s | PLAY/PAUSE | +15s | +1m | Next
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1013,13 +961,12 @@ private fun DjTransportModule(
                     testTag = "btn_jump_back_15s"
                 )
 
-                // Tactile Play / Pause Button (48dp+ touch target)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(if (displaySize == UiModuleSize.EXPANDED) 56.dp else 50.dp)
                         .clip(CircleShape)
-                        .background(if (isPlaying) StudioAmber else primaryAccent)
+                        .background(if (isPlaying) StudioPurple else primaryAccent)
                         .clickable { onTogglePlayPause() }
                         .testTag("btn_play_pause")
                 ) {

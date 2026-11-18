@@ -1,30 +1,21 @@
 package com.example.ui
 
 import android.app.Application
-import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import com.example.data.DspPreferencesRepository
 import com.example.dsp.AudioTrackItem
 import com.example.dsp.AutoEqState
@@ -40,17 +31,17 @@ import com.example.dsp.UiWorkspaceProfile
 import com.example.dsp.UiWorkspaceState
 import com.example.dsp.VisualizerMode
 import com.example.service.DspEngineHolder
-import com.example.service.PlaybackService
-import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -61,36 +52,25 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, FlowPreview::class)
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext: Context = application.applicationContext
     private val repository = DspPreferencesRepository(appContext)
     private val dspProcessor: CustomDspAudioProcessor = DspEngineHolder.processor
 
-    val autoEqState: StateFlow<AutoEqState> = repository.autoEqFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = AutoEqState()
-    )
+    // Immediate in-memory StateFlows so UI sliders, switches, tabs, and drag & drop respond with 0ms latency
+    private val _autoEqState = MutableStateFlow(AutoEqState())
+    val autoEqState: StateFlow<AutoEqState> = _autoEqState.asStateFlow()
 
-    val staticEqState: StateFlow<StaticEqState> = repository.staticEqFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = StaticEqState()
-    )
+    private val _staticEqState = MutableStateFlow(StaticEqState())
+    val staticEqState: StateFlow<StaticEqState> = _staticEqState.asStateFlow()
 
-    val dynamicsState: StateFlow<DynamicsState> = repository.dynamicsFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = DynamicsState()
-    )
+    private val _dynamicsState = MutableStateFlow(DynamicsState())
+    val dynamicsState: StateFlow<DynamicsState> = _dynamicsState.asStateFlow()
 
-    val workspaceState: StateFlow<UiWorkspaceState> = repository.workspaceFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = UiWorkspaceState()
-    )
+    private val _workspaceState = MutableStateFlow(UiWorkspaceState())
+    val workspaceState: StateFlow<UiWorkspaceState> = _workspaceState.asStateFlow()
 
     private val _isLayoutEditMode = MutableStateFlow(false)
     val isLayoutEditMode: StateFlow<Boolean> = _isLayoutEditMode.asStateFlow()
@@ -125,9 +105,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _isUiActive = MutableStateFlow(true)
     val isUiActive: StateFlow<Boolean> = _isUiActive.asStateFlow()
 
-    private var controllerFuture: ListenableFuture<MediaController>? = null
     private var activePlayer: Player? = null
-    private var localFallbackPlayer: ExoPlayer? = null
     private var meteringCollectorJob: Job? = null
     private var positionTickerJob: Job? = null
 
@@ -157,92 +135,66 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        viewModelScope.launch {
-            autoEqState.collect { dspProcessor.updateAutoEqState(it) }
-        }
-        viewModelScope.launch {
-            staticEqState.collect { dspProcessor.updateStaticEqState(it) }
-        }
-        viewModelScope.launch {
-            dynamicsState.collect { dspProcessor.updateDynamicsState(it) }
-        }
-
-        connectPlayerController()
+        attachSharedPlayer()
+        loadInitialPreferencesAndSetupDebouncedPersistence()
         setUiVisible(true)
         initializeLibraryAndDemoSets()
     }
 
-    private fun connectPlayerController() {
-        val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-        if (isRobolectric) {
-            ensureLocalFallbackPlayer()
-            return
-        }
+    private fun attachSharedPlayer() {
         try {
-            val sessionToken = SessionToken(
-                appContext,
-                ComponentName(appContext, PlaybackService::class.java)
-            )
-            val future = MediaController.Builder(appContext, sessionToken).buildAsync()
-            controllerFuture = future
-            future.addListener(
-                {
-                    try {
-                        val controller = future.get()
-                        attachPlayer(controller)
-                    } catch (_: Throwable) {
-                        ensureLocalFallbackPlayer()
-                    }
-                },
-                MoreExecutors.directExecutor()
-            )
+            val player = DspEngineHolder.getOrCreatePlayer(appContext)
+            activePlayer?.removeListener(playerListener)
+            activePlayer = player
+            player.addListener(playerListener)
+            _isPlaying.value = player.isPlaying
+            val dur = player.duration
+            if (dur != C.TIME_UNSET && dur > 0) {
+                _durationMs.value = dur
+            }
         } catch (_: Throwable) {
-            ensureLocalFallbackPlayer()
         }
     }
 
-    private fun ensureLocalFallbackPlayer() {
-        if (activePlayer != null) return
-        try {
-            val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-            val renderersFactory = object : DefaultRenderersFactory(appContext) {
-                override fun buildAudioSink(
-                    context: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean
-                ): AudioSink {
-                    return DefaultAudioSink.Builder(context)
-                        .setEnableFloatOutput(true)
-                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                        .setAudioProcessors(arrayOf(dspProcessor))
-                        .build()
+    private fun loadInitialPreferencesAndSetupDebouncedPersistence() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val loadedAuto = repository.autoEqFlow.first()
+                val loadedStatic = repository.staticEqFlow.first()
+                val loadedDyn = repository.dynamicsFlow.first()
+                val loadedWorkspace = repository.workspaceFlow.first()
+
+                _autoEqState.value = loadedAuto
+                _staticEqState.value = loadedStatic
+                _dynamicsState.value = loadedDyn
+                _workspaceState.value = loadedWorkspace
+
+                dspProcessor.updateAutoEqState(loadedAuto)
+                dspProcessor.updateStaticEqState(loadedStatic)
+                dspProcessor.updateDynamicsState(loadedDyn)
+            }
+
+            // Debounced non-blocking background persistence so rapid slider drags never queue DataStore locks
+            launch {
+                _autoEqState.drop(1).debounce(250L).collectLatest { state ->
+                    runCatching { repository.saveAutoEqState(state) }
                 }
             }
-            val player = ExoPlayer.Builder(appContext, renderersFactory)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    true
-                )
-                .setUsePlatformDiagnostics(!isRobolectric)
-                .build()
-            localFallbackPlayer = player
-            attachPlayer(player)
-        } catch (_: Throwable) {
-            // Ignored in headless JVM test environments where AudioTrack is mocked
-        }
-    }
-
-    private fun attachPlayer(player: Player) {
-        activePlayer?.removeListener(playerListener)
-        activePlayer = player
-        player.addListener(playerListener)
-        _isPlaying.value = player.isPlaying
-        val dur = player.duration
-        if (dur != C.TIME_UNSET && dur > 0) {
-            _durationMs.value = dur
+            launch {
+                _staticEqState.drop(1).debounce(250L).collectLatest { state ->
+                    runCatching { repository.saveStaticEqState(state) }
+                }
+            }
+            launch {
+                _dynamicsState.drop(1).debounce(250L).collectLatest { state ->
+                    runCatching { repository.saveDynamicsState(state) }
+                }
+            }
+            launch {
+                _workspaceState.drop(1).debounce(200L).collectLatest { state ->
+                    runCatching { repository.saveWorkspaceState(state) }
+                }
+            }
         }
     }
 
@@ -306,11 +258,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val current = _currentTrack.value ?: return
         val pos = _currentPositionMs.value
         if (pos <= 0L) return
-        viewModelScope.launch {
-            repository.saveTrackPosition(current.uriString, pos)
-            _tracks.value = _tracks.value.map {
-                if (it.uriString == current.uriString) it.copy(lastPositionMs = pos) else it
-            }
+        _tracks.value = _tracks.value.map {
+            if (it.uriString == current.uriString) it.copy(lastPositionMs = pos) else it
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.saveTrackPosition(current.uriString, pos) }
         }
     }
 
@@ -339,78 +291,58 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyWorkspaceProfile(profile: UiWorkspaceProfile) {
-        val current = workspaceState.value
+        val current = _workspaceState.value
         val presetModules = UiWorkspaceState.presetModulesFor(profile)
         val alwaysExpand = profile == UiWorkspaceProfile.HIFI_NERD
-        saveWorkspace(
-            current.copy(
-                profile = profile,
-                modules = presetModules,
-                alwaysExpandExpertSliders = alwaysExpand
-            )
+        _workspaceState.value = current.copy(
+            profile = profile,
+            modules = presetModules,
+            alwaysExpandExpertSliders = alwaysExpand
         )
     }
 
     fun setModuleVisibility(moduleId: UiModuleId, visible: Boolean) {
-        val current = workspaceState.value
+        val current = _workspaceState.value
         val updated = current.modules.map {
             if (it.id == moduleId) it.copy(visible = visible) else it
         }
-        // Ensure at least one module stays visible so the screen is never empty
         val finalModules = if (updated.none { it.visible }) {
             updated.map { if (it.id == UiModuleId.TRANSPORT_PLAYER) it.copy(visible = true) else it }
         } else {
             updated
         }
-        saveWorkspace(
-            current.copy(
-                profile = UiWorkspaceProfile.CUSTOM,
-                modules = finalModules
-            )
+        _workspaceState.value = current.copy(
+            profile = UiWorkspaceProfile.CUSTOM,
+            modules = finalModules
         )
     }
 
     fun setModuleSize(moduleId: UiModuleId, size: UiModuleSize) {
-        val current = workspaceState.value
+        val current = _workspaceState.value
         val updated = current.modules.map {
             if (it.id == moduleId) it.copy(size = size) else it
         }
-        saveWorkspace(
-            current.copy(
-                profile = UiWorkspaceProfile.CUSTOM,
-                modules = updated
-            )
+        _workspaceState.value = current.copy(
+            profile = UiWorkspaceProfile.CUSTOM,
+            modules = updated
         )
     }
 
-    fun cycleModuleSize(moduleId: UiModuleId) {
-        val current = workspaceState.value
-        val existing = current.modules.find { it.id == moduleId }?.size ?: UiModuleSize.STANDARD
-        val next = when (existing) {
-            UiModuleSize.COMPACT -> UiModuleSize.STANDARD
-            UiModuleSize.STANDARD -> UiModuleSize.EXPANDED
-            UiModuleSize.EXPANDED -> UiModuleSize.COMPACT
-        }
-        setModuleSize(moduleId, next)
-    }
-
     fun moveModule(fromIndex: Int, toIndex: Int) {
-        val current = workspaceState.value
+        val current = _workspaceState.value
         val list = current.modules.toMutableList()
         if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return
         val item = list.removeAt(fromIndex)
         list.add(toIndex, item)
-        saveWorkspace(
-            current.copy(
-                profile = UiWorkspaceProfile.CUSTOM,
-                modules = list
-            )
+        _workspaceState.value = current.copy(
+            profile = UiWorkspaceProfile.CUSTOM,
+            modules = list
         )
     }
 
     fun moveVisibleModule(moduleId: UiModuleId, directionDelta: Int) {
-        val current = workspaceState.value
-        val list = current.modules.toMutableList()
+        val current = _workspaceState.value
+        val list = current.modules
         val fromIdx = list.indexOfFirst { it.id == moduleId }
         if (fromIdx == -1) return
         val targetIdx = (fromIdx + directionDelta).coerceIn(0, list.lastIndex)
@@ -419,19 +351,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateWorkspacePreferences(
-        accentTheme: StudioAccentTheme = workspaceState.value.accentTheme,
-        alwaysExpandExpertSliders: Boolean = workspaceState.value.alwaysExpandExpertSliders,
-        autoResumeDjSets: Boolean = workspaceState.value.autoResumeDjSets,
-        showDspChainFooter: Boolean = workspaceState.value.showDspChainFooter
+        accentTheme: StudioAccentTheme = _workspaceState.value.accentTheme,
+        alwaysExpandExpertSliders: Boolean = _workspaceState.value.alwaysExpandExpertSliders,
+        autoResumeDjSets: Boolean = _workspaceState.value.autoResumeDjSets,
+        showDspChainFooter: Boolean = _workspaceState.value.showDspChainFooter
     ) {
-        val current = workspaceState.value
-        saveWorkspace(
-            current.copy(
-                accentTheme = accentTheme,
-                alwaysExpandExpertSliders = alwaysExpandExpertSliders,
-                autoResumeDjSets = autoResumeDjSets,
-                showDspChainFooter = showDspChainFooter
-            )
+        val current = _workspaceState.value
+        _workspaceState.value = current.copy(
+            accentTheme = accentTheme,
+            alwaysExpandExpertSliders = alwaysExpandExpertSliders,
+            autoResumeDjSets = autoResumeDjSets,
+            showDspChainFooter = showDspChainFooter
         )
     }
 
@@ -442,17 +372,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         applyDynamicsPreset(DynamicsState.PRESET_SET_AND_FORGET)
     }
 
-    private fun saveWorkspace(newState: UiWorkspaceState) {
-        viewModelScope.launch {
-            repository.saveWorkspaceState(newState)
-        }
-    }
-
     // =========================================================================
-    // DSP Layer 1: Auto-EQ Controls
+    // DSP Layer 1: Auto-EQ Controls (Synchronous in-memory update)
     // =========================================================================
     fun toggleAutoEqEnabled(enabled: Boolean) {
-        updateAutoEq(autoEqState.value.copy(enabled = enabled))
+        updateAutoEq(_autoEqState.value.copy(enabled = enabled))
     }
 
     fun applyAutoEqPreset(presetName: String) {
@@ -460,7 +384,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateAutoEqTargetBand(bandIndex: Int, offsetDb: Float) {
-        val current = autoEqState.value
+        val current = _autoEqState.value
         val updatedOffsets = current.targetBandOffsetsDb.toMutableList()
         if (bandIndex in updatedOffsets.indices) {
             updatedOffsets[bandIndex] = offsetDb.coerceIn(-10.0f, 10.0f)
@@ -474,14 +398,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateAutoEqParameters(
-        maxDynamicBoostDb: Float = autoEqState.value.maxDynamicBoostDb,
-        maxDynamicCutDb: Float = autoEqState.value.maxDynamicCutDb,
-        spectralTiltDb: Float = autoEqState.value.spectralTiltDb,
-        reactivitySpeedMs: Float = autoEqState.value.reactivitySpeedMs,
-        bandFreezeDropDb: Float = autoEqState.value.bandFreezeDropDb
+        maxDynamicBoostDb: Float = _autoEqState.value.maxDynamicBoostDb,
+        maxDynamicCutDb: Float = _autoEqState.value.maxDynamicCutDb,
+        spectralTiltDb: Float = _autoEqState.value.spectralTiltDb,
+        reactivitySpeedMs: Float = _autoEqState.value.reactivitySpeedMs,
+        bandFreezeDropDb: Float = _autoEqState.value.bandFreezeDropDb
     ) {
         updateAutoEq(
-            autoEqState.value.copy(
+            _autoEqState.value.copy(
                 presetName = AutoEqState.PRESET_CUSTOM,
                 maxDynamicBoostDb = maxDynamicBoostDb.coerceIn(0.0f, 8.0f),
                 maxDynamicCutDb = maxDynamicCutDb.coerceIn(-10.0f, 0.0f),
@@ -493,17 +417,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun updateAutoEq(newState: AutoEqState) {
+        _autoEqState.value = newState
         dspProcessor.updateAutoEqState(newState)
-        viewModelScope.launch {
-            repository.saveAutoEqState(newState)
-        }
     }
 
     // =========================================================================
-    // DSP Layer 2: Static Parametric EQ Controls
+    // DSP Layer 2: Static Parametric EQ Controls (Synchronous in-memory update)
     // =========================================================================
     fun toggleStaticEqEnabled(enabled: Boolean) {
-        updateStaticEq(staticEqState.value.copy(enabled = enabled))
+        updateStaticEq(_staticEqState.value.copy(enabled = enabled))
     }
 
     fun applyStaticEqPreset(presetName: String) {
@@ -516,7 +438,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         gainDb: Float? = null,
         qFactor: Float? = null
     ) {
-        val current = staticEqState.value
+        val current = _staticEqState.value
         val updatedBands = current.bands.mapIndexed { idx, band ->
             if (idx == bandIndex) {
                 band.copy(
@@ -537,17 +459,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun updateStaticEq(newState: StaticEqState) {
+        _staticEqState.value = newState
         dspProcessor.updateStaticEqState(newState)
-        viewModelScope.launch {
-            repository.saveStaticEqState(newState)
-        }
     }
 
     // =========================================================================
-    // DSP Layer 3: Dynamics (Pre-Gain, Sidechain AGC & Lookahead Limiter)
+    // DSP Layer 3: Dynamics (Synchronous in-memory update)
     // =========================================================================
     fun toggleDynamicsEnabled(enabled: Boolean) {
-        updateDynamics(dynamicsState.value.copy(enabled = enabled))
+        updateDynamics(_dynamicsState.value.copy(enabled = enabled))
     }
 
     fun applyDynamicsPreset(presetName: String) {
@@ -555,24 +475,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateDynamicsParameters(
-        preGainDb: Float = dynamicsState.value.preGainDb,
-        agcEnabled: Boolean = dynamicsState.value.agcEnabled,
-        targetLoudnessDb: Float = dynamicsState.value.targetLoudnessDb,
-        maxBoostDb: Float = dynamicsState.value.maxBoostDb,
-        maxCutDb: Float = dynamicsState.value.maxCutDb,
-        rmsWindowSeconds: Float = dynamicsState.value.rmsWindowSeconds,
-        attackTimeMs: Float = dynamicsState.value.attackTimeMs,
-        releaseTimeMs: Float = dynamicsState.value.releaseTimeMs,
-        freezeThresholdDb: Float = dynamicsState.value.freezeThresholdDb,
-        sidechainHpFreqHz: Float = dynamicsState.value.sidechainHpFreqHz,
-        limiterEnabled: Boolean = dynamicsState.value.limiterEnabled,
-        ceilingDb: Float = dynamicsState.value.ceilingDb,
-        softKneeWidthDb: Float = dynamicsState.value.softKneeWidthDb,
-        limiterLookaheadMs: Float = dynamicsState.value.limiterLookaheadMs,
-        limiterReleaseMs: Float = dynamicsState.value.limiterReleaseMs
+        preGainDb: Float = _dynamicsState.value.preGainDb,
+        agcEnabled: Boolean = _dynamicsState.value.agcEnabled,
+        targetLoudnessDb: Float = _dynamicsState.value.targetLoudnessDb,
+        maxBoostDb: Float = _dynamicsState.value.maxBoostDb,
+        maxCutDb: Float = _dynamicsState.value.maxCutDb,
+        rmsWindowSeconds: Float = _dynamicsState.value.rmsWindowSeconds,
+        attackTimeMs: Float = _dynamicsState.value.attackTimeMs,
+        releaseTimeMs: Float = _dynamicsState.value.releaseTimeMs,
+        freezeThresholdDb: Float = _dynamicsState.value.freezeThresholdDb,
+        sidechainHpFreqHz: Float = _dynamicsState.value.sidechainHpFreqHz,
+        limiterEnabled: Boolean = _dynamicsState.value.limiterEnabled,
+        ceilingDb: Float = _dynamicsState.value.ceilingDb,
+        softKneeWidthDb: Float = _dynamicsState.value.softKneeWidthDb,
+        limiterLookaheadMs: Float = _dynamicsState.value.limiterLookaheadMs,
+        limiterReleaseMs: Float = _dynamicsState.value.limiterReleaseMs
     ) {
         updateDynamics(
-            dynamicsState.value.copy(
+            _dynamicsState.value.copy(
                 presetName = DynamicsState.PRESET_CUSTOM,
                 preGainDb = preGainDb.coerceIn(0.0f, 18.0f),
                 agcEnabled = agcEnabled,
@@ -594,10 +514,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun updateDynamics(newState: DynamicsState) {
+        _dynamicsState.value = newState
         dspProcessor.updateDynamicsState(newState)
-        viewModelScope.launch {
-            repository.saveDynamicsState(newState)
-        }
     }
 
     // =========================================================================
@@ -605,7 +523,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     // =========================================================================
     fun togglePlayPause() {
         if (activePlayer == null) {
-            ensureLocalFallbackPlayer()
+            attachSharedPlayer()
         }
         val player = activePlayer ?: return
         if (player.mediaItemCount == 0 && _tracks.value.isNotEmpty()) {
@@ -642,43 +560,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         persistCurrentPosition()
     }
 
-    fun playTrack(track: AudioTrackItem, resumeSavedPosition: Boolean = workspaceState.value.autoResumeDjSets) {
+    fun playTrack(track: AudioTrackItem, resumeSavedPosition: Boolean = _workspaceState.value.autoResumeDjSets) {
         if (activePlayer == null) {
-            ensureLocalFallbackPlayer()
+            attachSharedPlayer()
         }
         val player = activePlayer ?: return
         persistCurrentPosition()
 
-        viewModelScope.launch {
-            val savedPos = if (resumeSavedPosition) {
-                repository.getTrackPosition(track.uriString)
-            } else {
-                0L
-            }
-            val startPos = if (track.durationMs > 5000L && savedPos in 1000L..(track.durationMs - 2000L)) {
-                savedPos
-            } else {
-                0L
-            }
-
-            _currentTrack.value = track.copy(lastPositionMs = startPos)
-            _durationMs.value = track.durationMs
-
-            val item = MediaItem.Builder()
-                .setMediaId(track.uriString)
-                .setUri(Uri.parse(track.uriString))
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artistOrFolder)
-                        .build()
-                )
-                .build()
-
-            player.setMediaItem(item, startPos)
-            player.prepare()
-            player.play()
+        val savedPos = if (resumeSavedPosition) track.lastPositionMs else 0L
+        val startPos = if (track.durationMs > 5000L && savedPos in 1000L..(track.durationMs - 2000L)) {
+            savedPos
+        } else {
+            0L
         }
+
+        _currentTrack.value = track.copy(lastPositionMs = startPos)
+        _durationMs.value = track.durationMs
+
+        val item = MediaItem.Builder()
+            .setMediaId(track.uriString)
+            .setUri(Uri.parse(track.uriString))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artistOrFolder)
+                    .build()
+            )
+            .build()
+
+        player.setMediaItem(item, startPos)
+        player.prepare()
+        player.play()
     }
 
     fun skipToNextTrack() {
@@ -707,7 +619,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val generatedStems = ensureSynthesizedClubStems()
             val savedList = loadPersistedTracks()
             val combined = (savedList + generatedStems).distinctBy { it.uriString }.map { item ->
-                val savedPos = repository.getTrackPosition(item.uriString)
+                val savedPos = runCatching { repository.getTrackPosition(item.uriString) }.getOrDefault(0L)
                 item.copy(lastPositionMs = savedPos)
             }
             withContext(Dispatchers.Main) {
@@ -790,7 +702,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                             id
                         )
-                        val savedPos = repository.getTrackPosition(contentUri.toString())
+                        val savedPos = runCatching { repository.getTrackPosition(contentUri.toString()) }.getOrDefault(0L)
                         found.add(
                             AudioTrackItem(
                                 id = contentUri.toString(),
@@ -864,7 +776,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             } catch (_: Throwable) {
             }
         }
-        val savedPos = repository.getTrackPosition(uri.toString())
+        val savedPos = runCatching { repository.getTrackPosition(uri.toString()) }.getOrDefault(0L)
         return AudioTrackItem(
             id = uri.toString(),
             uriString = uri.toString(),
@@ -881,7 +793,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val serialized = merged.filter { !it.isBuiltInDemo }.joinToString(separator = "\n") { item ->
             "${item.uriString}\t${item.title.replace("\t", " ")}\t${item.artistOrFolder.replace("\t", " ")}\t${item.durationMs}"
         }
-        repository.saveTrackListMeta(serialized)
+        runCatching { repository.saveTrackListMeta(serialized) }
         withContext(Dispatchers.Main) {
             _tracks.value = merged
             if (_currentTrack.value == null && merged.isNotEmpty()) {
@@ -891,13 +803,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun loadPersistedTracks(): List<AudioTrackItem> {
-        val raw = repository.getSavedTrackListMeta()
+        val raw = runCatching { repository.getSavedTrackListMeta() }.getOrDefault("")
         if (raw.isBlank()) return emptyList()
         return raw.lines().mapNotNull { line ->
             val parts = line.split('\t')
             if (parts.size >= 4) {
                 val uriStr = parts[0]
-                val savedPos = repository.getTrackPosition(uriStr)
+                val savedPos = runCatching { repository.getTrackPosition(uriStr) }.getOrDefault(0L)
                 AudioTrackItem(
                     id = uriStr,
                     uriString = uriStr,
@@ -949,7 +861,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 title = "Berlin Dub Sub-32Hz & DJ Break Test",
                 artistOrFolder = "Built-in Full-Range DSP Reference (24s)",
                 durationMs = 24_000L,
-                lastPositionMs = repository.getTrackPosition(uri1),
+                lastPositionMs = runCatching { repository.getTrackPosition(uri1) }.getOrDefault(0L),
                 isBuiltInDemo = true
             ),
             AudioTrackItem(
@@ -958,7 +870,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 title = "Warehouse Over-Boom 250Hz Test",
                 artistOrFolder = "Built-in Auto-EQ De-Mud Reference (20s)",
                 durationMs = 20_000L,
-                lastPositionMs = repository.getTrackPosition(uri2),
+                lastPositionMs = runCatching { repository.getTrackPosition(uri2) }.getOrDefault(0L),
                 isBuiltInDemo = true
             )
         )
@@ -1035,9 +947,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         persistCurrentPosition()
         activePlayer?.removeListener(playerListener)
-        controllerFuture?.let { MediaController.releaseFuture(it) }
-        localFallbackPlayer?.release()
-        localFallbackPlayer = null
         super.onCleared()
     }
 }
