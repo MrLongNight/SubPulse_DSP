@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">SubPulse DSP</string>
+    <string name="header_agc_gain">AGC GAIN</string>
+    <string name="header_frozen">FROZEN</string>
+    <string name="header_limiter_gr">LIMITER GR</string>
+    <string name="vis_mode_spectrum">SPECTRUM + AUTO-EQ</string>
+    <string name="vis_mode_scope">SCOPE / WAVE</string>
+    <string name="vis_mode_pulse">CLUB PULSE</string>
+    <string name="vis_mode_off">OFF (PURE AUDIO)</string>
+    <string name="tab_loudness">LOUDNESS</string>
+    <string name="tab_auto_eq">AUTO-EQ</string>
+    <string name="tab_static_eq">STATIC EQ</string>
+    <string name="tab_library">LIBRARY</string>
+    <string name="btn_add_files">ADD AUDIO FILES</string>
+    <string name="btn_add_folder">SCAN DJ FOLDER</string>
+    <string name="btn_load_demo">GENERATE SYNTH DJ STEM</string>
+    <string name="skip_back_1m">-1m</string>
+    <string name="skip_back_15s">-15s</string>
+    <string name="skip_fwd_15s">+15s</string>
+    <string name="skip_fwd_1m">+1m</string>
+    <string name="cd_play_pause">Play or Pause</string>
+    <string name="cd_previous_track">Previous Track</string>
+    <string name="cd_next_track">Next Track</string>
+    <string name="cd_visualizer_mode">Switch Visualizer Mode</string>
+</resources>

@@ -1,0 +1,21 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+val StudioOledBlack = Color(0xFF07080C)
+val StudioCardAnthracite = Color(0xFF10131C)
+val StudioSurfaceElevated = Color(0xFF171B26)
+val StudioSurfaceGlass = Color(0xFF1E2333)
+val StudioBorderSubtle = Color(0xFF23293A)
+val StudioBorderHighlight = Color(0xFF343E57)
+
+val StudioCyan = Color(0xFF00E5FF)
+val StudioCyanDim = Color(0xFF005B68)
+val StudioAmber = Color(0xFFFFB300)
+val StudioAmberDim = Color(0xFF5C4000)
+val StudioSignalRed = Color(0xFFFF2A54)
+val StudioGreenMeter = Color(0xFF00E676)
+
+val StudioTextPrimary = Color(0xFFF4F7FC)
+val StudioTextSecondary = Color(0xFF9BA5BC)
+val StudioTextMuted = Color(0xFF5E6880)

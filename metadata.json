@@ -1,0 +1,6 @@
+{
+  "name": "SubPulse DSP",
+  "description": "High-precision 64-bit full-range DSP audio player for electronic music and long DJ sets featuring 5-Band Dynamic Auto-EQ, Parametric Static EQ, and K-Weighted Sidechain AGC with True-Stereo Lookahead Brickwall Limiting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

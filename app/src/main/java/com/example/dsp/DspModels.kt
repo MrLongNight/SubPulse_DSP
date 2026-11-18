@@ -1,0 +1,288 @@
+package com.example.dsp
+
+import kotlin.math.pow
+
+enum class VisualizerMode(val displayName: String) {
+    SPECTRUM_AUTO_EQ("SPECTRUM + AUTO-EQ"),
+    SCOPE_WAVE("SCOPE / WAVE"),
+    CLUB_PULSE("CLUB PULSE"),
+    OFF("OFF (PURE AUDIO)")
+}
+
+enum class DspRackTab(val title: String) {
+    LOUDNESS("LOUDNESS"),
+    AUTO_EQ("AUTO-EQ"),
+    STATIC_EQ("STATIC EQ"),
+    LIBRARY("LIBRARY")
+}
+
+/**
+ * Modular UI elements that the user can freely show/hide, resize, and reorder via drag & drop.
+ */
+enum class UiModuleId(val title: String, val subtitle: String) {
+    PRECISION_METER("dBFS & AGC Telemetry", "True-Peak/RMS LEDs, AGC Gain & Limiter GR"),
+    VISUALIZER("Realtime Audio Analyzer", "2048-FFT Spectrum, Auto-EQ Curve, Scope & Pulse"),
+    TRANSPORT_PLAYER("DJ Set Transport Deck", "Seekbar, Play/Pause & -1m / -15s / +15s / +1m Jumps"),
+    QUICK_DSP_STRIP("DSP Signal Chain Strip", "Instant 1-Tap Bypass & Active Preset Overview"),
+    DSP_RACK("Mastering & EQ Rack", "Granular Loudness, Dynamic Auto-EQ & Parametric EQ"),
+    TRACK_LIBRARY("Audio & DJ-Set Crate", "Local Files, Folder Scanner & Position Memory")
+}
+
+/**
+ * Display size per module — scales each element from ultra-minimal to full HiFi-Nerd telemetry.
+ */
+enum class UiModuleSize(val shortLabel: String, val displayName: String) {
+    COMPACT("S", "Compact"),
+    STANDARD("M", "Standard"),
+    EXPANDED("L", "Expanded (HiFi)")
+}
+
+/**
+ * Workspace complexity presets from Super Minimal to HiFi Nerd.
+ */
+enum class UiWorkspaceProfile(val displayName: String, val tagline: String) {
+    SUPER_MINIMAL("Super Minimal", "Clean player & subtle wave — automatic background DSP"),
+    BALANCED_CLUB("Balanced Studio", "Essential meters, visualizer, transport & collapsible rack"),
+    HIFI_NERD("HiFi Nerd", "All 6 modules expanded with full mastering telemetry & sliders"),
+    CUSTOM("Custom Layout", "Individually arranged via Drag & Drop")
+}
+
+enum class StudioAccentTheme(val displayName: String) {
+    CYBER_CYAN("Studio Cyan & Amber"),
+    ANALOG_AMBER("Vacuum Tube Gold"),
+    PURE_MONOCHROME("Minimal Monochrome")
+}
+
+data class UiModuleConfig(
+    val id: UiModuleId,
+    val visible: Boolean = true,
+    val size: UiModuleSize = UiModuleSize.STANDARD
+)
+
+data class UiWorkspaceState(
+    val profile: UiWorkspaceProfile = UiWorkspaceProfile.BALANCED_CLUB,
+    val modules: List<UiModuleConfig> = presetModulesFor(UiWorkspaceProfile.BALANCED_CLUB),
+    val accentTheme: StudioAccentTheme = StudioAccentTheme.CYBER_CYAN,
+    val alwaysExpandExpertSliders: Boolean = false,
+    val autoResumeDjSets: Boolean = true,
+    val showDspChainFooter: Boolean = true
+) {
+    companion object {
+        fun presetModulesFor(profile: UiWorkspaceProfile): List<UiModuleConfig> = when (profile) {
+            UiWorkspaceProfile.SUPER_MINIMAL -> listOf(
+                UiModuleConfig(UiModuleId.TRANSPORT_PLAYER, visible = true, size = UiModuleSize.STANDARD),
+                UiModuleConfig(UiModuleId.VISUALIZER, visible = true, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.QUICK_DSP_STRIP, visible = true, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = true, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.PRECISION_METER, visible = false, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.DSP_RACK, visible = false, size = UiModuleSize.COMPACT)
+            )
+
+            UiWorkspaceProfile.BALANCED_CLUB -> listOf(
+                UiModuleConfig(UiModuleId.PRECISION_METER, visible = true, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.VISUALIZER, visible = true, size = UiModuleSize.STANDARD),
+                UiModuleConfig(UiModuleId.TRANSPORT_PLAYER, visible = true, size = UiModuleSize.STANDARD),
+                UiModuleConfig(UiModuleId.QUICK_DSP_STRIP, visible = true, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.DSP_RACK, visible = true, size = UiModuleSize.STANDARD),
+                UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = false, size = UiModuleSize.STANDARD)
+            )
+
+            UiWorkspaceProfile.HIFI_NERD -> listOf(
+                UiModuleConfig(UiModuleId.PRECISION_METER, visible = true, size = UiModuleSize.EXPANDED),
+                UiModuleConfig(UiModuleId.VISUALIZER, visible = true, size = UiModuleSize.EXPANDED),
+                UiModuleConfig(UiModuleId.QUICK_DSP_STRIP, visible = true, size = UiModuleSize.EXPANDED),
+                UiModuleConfig(UiModuleId.TRANSPORT_PLAYER, visible = true, size = UiModuleSize.EXPANDED),
+                UiModuleConfig(UiModuleId.DSP_RACK, visible = true, size = UiModuleSize.EXPANDED),
+                UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = true, size = UiModuleSize.STANDARD)
+            )
+
+            UiWorkspaceProfile.CUSTOM -> presetModulesFor(UiWorkspaceProfile.BALANCED_CLUB)
+        }
+    }
+}
+
+data class AutoEqState(
+    val enabled: Boolean = true,
+    val presetName: String = PRESET_CLUB_REFERENCE,
+    val targetBandOffsetsDb: List<Float> = listOf(3.5f, 2.0f, -1.5f, -0.5f, -2.5f),
+    val maxDynamicBoostDb: Float = 4.0f,
+    val maxDynamicCutDb: Float = -6.0f,
+    val spectralTiltDb: Float = 0.0f,
+    val reactivitySpeedMs: Float = 1500.0f,
+    val bandFreezeDropDb: Float = -14.0f
+) {
+    companion object {
+        const val PRESET_CLUB_REFERENCE = "Club Reference (Auto-Balance)"
+        const val PRESET_TAME_BOOMY = "Tame Boomy / Muddy Sets"
+        const val PRESET_REVIVE_VINYL = "Revive Thin Vinyl Rips"
+        const val PRESET_CUSTOM = "Custom"
+
+        val ANCHOR_FREQUENCIES_HZ = floatArrayOf(32.0f, 75.0f, 250.0f, 1200.0f, 10000.0f)
+        val ANCHOR_LABELS = listOf("32 Hz Sub", "75 Hz Punch", "250 Hz Mud/Body", "1.2 kHz Mid", "10 kHz Air")
+    }
+}
+
+data class ParametricBand(
+    val index: Int,
+    val label: String,
+    val filterType: BiquadFilter.FilterType,
+    val frequencyHz: Float,
+    val gainDb: Float,
+    val qFactor: Float,
+    val minFreqHz: Float,
+    val maxFreqHz: Float
+)
+
+data class StaticEqState(
+    val enabled: Boolean = true,
+    val presetName: String = PRESET_JBL_TUNE_210,
+    val bands: List<ParametricBand> = defaultJblBands()
+) {
+    companion object {
+        const val PRESET_FLAT = "Flat / Bypass"
+        const val PRESET_JBL_TUNE_210 = "JBL Tune 210 Hardware-Fix"
+        const val PRESET_ANALOG_DUB = "Analog Dub Warmth"
+        const val PRESET_PUNCHY_TECHNO = "Punchy Techno"
+        const val PRESET_CUSTOM = "Custom"
+
+        fun defaultJblBands(): List<ParametricBand> = listOf(
+            ParametricBand(
+                index = 0,
+                label = "Band 1 · Deep Sub Shelf",
+                filterType = BiquadFilter.FilterType.LOW_SHELF,
+                frequencyHz = 32.0f,
+                gainDb = 2.0f,
+                qFactor = 0.707f,
+                minFreqHz = 20.0f,
+                maxFreqHz = 65.0f
+            ),
+            ParametricBand(
+                index = 1,
+                label = "Band 2 · Kick Punch Peak",
+                filterType = BiquadFilter.FilterType.PEAKING,
+                frequencyHz = 75.0f,
+                gainDb = 0.5f,
+                qFactor = 1.2f,
+                minFreqHz = 45.0f,
+                maxFreqHz = 160.0f
+            ),
+            ParametricBand(
+                index = 2,
+                label = "Band 3 · Upper-Bass De-Boom",
+                filterType = BiquadFilter.FilterType.PEAKING,
+                frequencyHz = 250.0f,
+                gainDb = -2.5f,
+                qFactor = 1.4f,
+                minFreqHz = 140.0f,
+                maxFreqHz = 600.0f
+            ),
+            ParametricBand(
+                index = 3,
+                label = "Band 4 · Synth / Vocal Presence",
+                filterType = BiquadFilter.FilterType.PEAKING,
+                frequencyHz = 1200.0f,
+                gainDb = 1.0f,
+                qFactor = 1.0f,
+                minFreqHz = 500.0f,
+                maxFreqHz = 4500.0f
+            ),
+            ParametricBand(
+                index = 4,
+                label = "Band 5 · Hi-Hat Air Shelf",
+                filterType = BiquadFilter.FilterType.HIGH_SHELF,
+                frequencyHz = 10000.0f,
+                gainDb = 2.0f,
+                qFactor = 0.707f,
+                minFreqHz = 4000.0f,
+                maxFreqHz = 18000.0f
+            )
+        )
+    }
+}
+
+data class DynamicsState(
+    val enabled: Boolean = true,
+    val presetName: String = PRESET_SET_AND_FORGET,
+    val preGainDb: Float = 6.0f,
+    val agcEnabled: Boolean = true,
+    val targetLoudnessDb: Float = -10.5f,
+    val maxBoostDb: Float = 10.0f,
+    val maxCutDb: Float = -6.0f,
+    val rmsWindowSeconds: Float = 2.5f,
+    val attackTimeMs: Float = 400.0f,
+    val releaseTimeMs: Float = 2500.0f,
+    val freezeThresholdDb: Float = -36.0f,
+    val sidechainHpFreqHz: Float = 90.0f,
+    val limiterEnabled: Boolean = true,
+    val ceilingDb: Float = -0.15f,
+    val softKneeWidthDb: Float = 2.0f,
+    val limiterLookaheadMs: Float = 2.0f,
+    val limiterReleaseMs: Float = 80.0f
+) {
+    companion object {
+        const val PRESET_SET_AND_FORGET = "Set-And-Forget Leveler"
+        const val PRESET_MAX_HARDWARE_BOOST = "Maximum Hardware Boost"
+        const val PRESET_TRANSPARENT_MASTERING = "Transparent Mastering"
+        const val PRESET_CUSTOM = "Custom"
+    }
+}
+
+data class MeteringData(
+    val peakLeftDb: Float = -60.0f,
+    val peakRightDb: Float = -60.0f,
+    val rmsLeftDb: Float = -60.0f,
+    val rmsRightDb: Float = -60.0f,
+    val currentAgcGainDb: Float = 0.0f,
+    val isAgcFrozen: Boolean = false,
+    val limiterGainReductionDb: Float = 0.0f,
+    val dynamicEqGainsDb: FloatArray = FloatArray(5) { 0.0f },
+    val fftMagnitudesDb: FloatArray = FloatArray(64) { -60.0f },
+    val waveformSamples: FloatArray = FloatArray(128) { 0.0f },
+    val subBassEnergyDb: Float = -60.0f
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MeteringData) return false
+        return peakLeftDb == other.peakLeftDb &&
+            peakRightDb == other.peakRightDb &&
+            rmsLeftDb == other.rmsLeftDb &&
+            rmsRightDb == other.rmsRightDb &&
+            currentAgcGainDb == other.currentAgcGainDb &&
+            isAgcFrozen == other.isAgcFrozen &&
+            limiterGainReductionDb == other.limiterGainReductionDb &&
+            subBassEnergyDb == other.subBassEnergyDb &&
+            dynamicEqGainsDb.contentEquals(other.dynamicEqGainsDb) &&
+            fftMagnitudesDb.contentEquals(other.fftMagnitudesDb) &&
+            waveformSamples.contentEquals(other.waveformSamples)
+    }
+
+    override fun hashCode(): Int {
+        var result = peakLeftDb.hashCode()
+        result = 31 * result + peakRightDb.hashCode()
+        result = 31 * result + rmsLeftDb.hashCode()
+        result = 31 * result + rmsRightDb.hashCode()
+        result = 31 * result + currentAgcGainDb.hashCode()
+        result = 31 * result + isAgcFrozen.hashCode()
+        result = 31 * result + limiterGainReductionDb.hashCode()
+        result = 31 * result + subBassEnergyDb.hashCode()
+        result = 31 * result + dynamicEqGainsDb.contentHashCode()
+        result = 31 * result + fftMagnitudesDb.contentHashCode()
+        result = 31 * result + waveformSamples.contentHashCode()
+        return result
+    }
+}
+
+data class AudioTrackItem(
+    val id: String,
+    val uriString: String,
+    val title: String,
+    val artistOrFolder: String,
+    val durationMs: Long,
+    val lastPositionMs: Long = 0L,
+    val isBuiltInDemo: Boolean = false
+)
+
+object DspMath {
+    fun dbToLinear(db: Float): Float = 10.0.pow(db.toDouble() / 20.0).toFloat()
+    fun dbToLinearDouble(db: Double): Double = 10.0.pow(db / 20.0)
+}
