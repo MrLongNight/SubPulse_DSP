@@ -110,11 +110,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        try {
-            startService(Intent(this, PlaybackService::class.java))
-        } catch (_: Throwable) {
-        }
-
         setContent {
             MyApplicationTheme {
                 SubPulseDspStudioScreen(viewModel = viewModel)
@@ -339,6 +334,7 @@ fun SubPulseDspStudioScreen(
                                 meteringFlow = viewModel.meteringState,
                                 tracks = tracks,
                                 currentTrack = currentTrack,
+                                isPlaying = isPlaying,
                                 displaySize = moduleConfig.size,
                                 alwaysExpandExpert = workspaceState.alwaysExpandExpertSliders,
                                 primaryAccent = primaryAccent,
@@ -389,6 +385,7 @@ fun SubPulseDspStudioScreen(
                             UiModuleId.TRACK_LIBRARY -> StandaloneLibraryModule(
                                 tracks = tracks,
                                 currentTrack = currentTrack,
+                                isPlaying = isPlaying,
                                 displaySize = moduleConfig.size,
                                 primaryAccent = primaryAccent,
                                 onPickFilesClick = triggerPickFiles,

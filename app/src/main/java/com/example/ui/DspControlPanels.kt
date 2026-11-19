@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
@@ -117,6 +118,7 @@ fun DspRackSection(
     meteringFlow: kotlinx.coroutines.flow.StateFlow<MeteringData>,
     tracks: List<AudioTrackItem>,
     currentTrack: AudioTrackItem?,
+    isPlaying: Boolean = false,
     displaySize: UiModuleSize = UiModuleSize.STANDARD,
     alwaysExpandExpert: Boolean = false,
     primaryAccent: Color = StudioCyan,
@@ -239,6 +241,7 @@ fun DspRackSection(
                     DspRackTab.LIBRARY -> LibraryContentList(
                         tracks = tracks,
                         currentTrack = currentTrack,
+                        isPlaying = isPlaying,
                         displaySize = displaySize,
                         primaryAccent = primaryAccent,
                         onPickFilesClick = onPickFilesClick,
@@ -260,6 +263,7 @@ fun DspRackSection(
 fun StandaloneLibraryModule(
     tracks: List<AudioTrackItem>,
     currentTrack: AudioTrackItem?,
+    isPlaying: Boolean = false,
     displaySize: UiModuleSize,
     primaryAccent: Color,
     onPickFilesClick: () -> Unit,
@@ -303,6 +307,7 @@ fun StandaloneLibraryModule(
             LibraryContentList(
                 tracks = tracks,
                 currentTrack = currentTrack,
+                isPlaying = isPlaying,
                 displaySize = displaySize,
                 primaryAccent = primaryAccent,
                 onPickFilesClick = onPickFilesClick,
@@ -1002,6 +1007,7 @@ private fun ParametricBandCard(
 private fun LibraryContentList(
     tracks: List<AudioTrackItem>,
     currentTrack: AudioTrackItem?,
+    isPlaying: Boolean = false,
     displaySize: UiModuleSize,
     primaryAccent: Color,
     onPickFilesClick: () -> Unit,
@@ -1101,8 +1107,8 @@ private fun LibraryContentList(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Play ${track.title}",
+                                imageVector = if (isCurrent && isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isCurrent && isPlaying) "Pause ${track.title}" else "Play ${track.title}",
                                 tint = if (isCurrent) primaryAccent else StudioTextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )

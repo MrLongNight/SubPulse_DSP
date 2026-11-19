@@ -38,7 +38,9 @@ import kotlin.math.tanh
  * - Stage 5: Sleep-Optimized True-Peak/RMS Metering + 2048-Sample Radix-2 FFT (~45 fps).
  */
 @UnstableApi
-class CustomDspAudioProcessor : AudioProcessor {
+class CustomDspAudioProcessor(
+    private val outputFloatPcm: Boolean = true
+) : AudioProcessor {
 
     companion object {
         private const val FFT_SIZE = 2048
@@ -220,11 +222,12 @@ class CustomDspAudioProcessor : AudioProcessor {
         this.inputAudioFormat = inputAudioFormat
         this.sampleRateHz = inputAudioFormat.sampleRate.toDouble().coerceAtLeast(8000.0)
         this.channelCount = inputAudioFormat.channelCount
-        // Always output 32-bit Float Stereo or match channel count in Float PCM for maximum headroom
+        // Internal DSP runs at 64-bit Double / 32-bit Float precision; output format is configurable
+        // between 32-bit Float PCM and 16-bit Stereo PCM for universal AudioTrack / Emulator compatibility
         this.outputAudioFormat = AudioFormat(
             inputAudioFormat.sampleRate,
             2,
-            C.ENCODING_PCM_FLOAT
+            if (outputFloatPcm) C.ENCODING_PCM_FLOAT else C.ENCODING_PCM_16BIT
         )
 
         meterEmitIntervalSamples = (sampleRateHz / 45.0).toInt().coerceAtLeast(256)
@@ -351,7 +354,12 @@ class CustomDspAudioProcessor : AudioProcessor {
         }
 
         val frameCount = countInputFrames(inputBuffer.remaining(), inputAudioFormat.encoding, channelCount)
-        val requiredOutputBytes = frameCount * 2 * 4 // Stereo 32-bit float = 8 bytes per frame
+        if (frameCount <= 0) {
+            inputBuffer.position(inputBuffer.limit())
+            return
+        }
+        val bytesPerOutputSample = if (outputFloatPcm) 4 else 2
+        val requiredOutputBytes = frameCount * 2 * bytesPerOutputSample
 
         if (internalByteBuffer.capacity() < requiredOutputBytes) {
             internalByteBuffer = ByteBuffer.allocateDirect(requiredOutputBytes).order(ByteOrder.nativeOrder())
@@ -596,11 +604,19 @@ class CustomDspAudioProcessor : AudioProcessor {
                 minLimiterGainInFrame = 1.0
             }
 
-            // Write 32-bit Float Stereo PCM output
-            val outFloatL = sampleL.toFloat()
-            val outFloatR = sampleR.toFloat()
-            internalByteBuffer.putFloat(outFloatL)
-            internalByteBuffer.putFloat(outFloatR)
+            if (!sampleL.isFinite()) sampleL = 0.0
+            if (!sampleR.isFinite()) sampleR = 0.0
+
+            // Write Stereo PCM output (32-bit Float or 16-bit Signed Short after full 64-bit DSP chain)
+            if (outputFloatPcm) {
+                internalByteBuffer.putFloat(sampleL.toFloat())
+                internalByteBuffer.putFloat(sampleR.toFloat())
+            } else {
+                val outShortL = (sampleL.coerceIn(-1.0, 1.0) * 32767.0).toInt().toShort()
+                val outShortR = (sampleR.coerceIn(-1.0, 1.0) * 32767.0).toInt().toShort()
+                internalByteBuffer.putShort(outShortL)
+                internalByteBuffer.putShort(outShortR)
+            }
 
             // =========================================================================
             // STAGE 5: Sleep-Optimized True-Peak/RMS Metering & 2048-Sample FFT
@@ -631,6 +647,9 @@ class CustomDspAudioProcessor : AudioProcessor {
             }
         }
 
+        if (inputBuffer.hasRemaining()) {
+            inputBuffer.position(inputBuffer.limit())
+        }
         internalByteBuffer.flip()
         outputBuffer = internalByteBuffer
     }

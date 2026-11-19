@@ -170,7 +170,7 @@ class ExampleRobolectricTest {
     @Test
     fun `default audio sink configures and processes 16bit pcm with custom dsp processor chain`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val processor = CustomDspAudioProcessor()
+        val processor = CustomDspAudioProcessor(outputFloatPcm = false)
         val chain = object : androidx.media3.common.audio.AudioProcessorChain {
             private val processors = arrayOf<androidx.media3.common.audio.AudioProcessor>(processor)
             override fun getAudioProcessors(): Array<androidx.media3.common.audio.AudioProcessor> = processors
@@ -181,7 +181,7 @@ class ExampleRobolectricTest {
             override fun getSkippedOutputFrameCount(): Long = 0L
         }
         val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(true)
+            .setEnableFloatOutput(false)
             .setAudioProcessorChain(chain)
             .build()
 
@@ -204,6 +204,50 @@ class ExampleRobolectricTest {
         }
         inputBuf.flip()
 
-        sink.handleBuffer(inputBuf, 0L, 1)
+        val handled = sink.handleBuffer(inputBuf, 0L, 1)
+        assertTrue("DefaultAudioSink should accept 16-bit PCM processed buffer", handled || !inputBuf.hasRemaining())
+    }
+
+    @Test
+    fun `exoplayer and player viewmodel prepare and play wav track without error`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.ui.PlayerViewModel(app)
+        val mainShadowLooper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+
+        // Wait for IO coroutine initializeLibraryAndDemoSets to finish
+        val deadline = System.currentTimeMillis() + 5000L
+        while (vm.tracks.value.isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+            mainShadowLooper.idle()
+        }
+
+        assertTrue("Tracks should be initialized", vm.tracks.value.isNotEmpty())
+        val player = com.example.service.DspEngineHolder.getOrCreatePlayer(app)
+        var capturedError: Throwable? = null
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                capturedError = error
+            }
+        })
+
+        vm.togglePlayPause()
+        mainShadowLooper.idle()
+
+        for (i in 0 until 25) {
+            Thread.sleep(50)
+            mainShadowLooper.idle()
+            if (capturedError != null) break
+        }
+
+        if (capturedError != null) {
+            throw AssertionError("ExoPlayer encountered playback error: ${capturedError?.message}", capturedError)
+        }
+        assertTrue("Player should have a media item loaded", player.mediaItemCount > 0)
+        assertTrue(
+            "Player playWhenReady should be true (suppression=${player.playbackSuppressionReason}, state=${player.playbackState})",
+            player.playWhenReady
+        )
+        assertTrue("ViewModel isPlaying state should be true during active playback", vm.isPlaying.value)
+        assertTrue("DSP metering should measure active signal above -60 dBFS", vm.meteringState.value.peakLeftDb > -59.0f)
     }
 }

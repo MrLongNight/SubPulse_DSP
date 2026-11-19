@@ -25,10 +25,13 @@ import com.example.ui.MainActivity
  */
 @OptIn(UnstableApi::class)
 object DspEngineHolder {
-    val processor: CustomDspAudioProcessor = CustomDspAudioProcessor()
+    val processor: CustomDspAudioProcessor = CustomDspAudioProcessor(outputFloatPcm = false)
 
     @Volatile
     private var sharedPlayer: ExoPlayer? = null
+
+    @Volatile
+    private var sharedMediaSession: MediaSession? = null
 
     @Synchronized
     fun getOrCreatePlayer(context: Context): ExoPlayer {
@@ -61,7 +64,7 @@ object DspEngineHolder {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
+                    .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessorChain(dspProcessorChain)
                     .build()
@@ -74,14 +77,46 @@ object DspEngineHolder {
             .build()
 
         val created = ExoPlayer.Builder(appContext, renderersFactory)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
+            .setAudioAttributes(audioAttributes, false)
+            .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_NONE)
             .setUsePlatformDiagnostics(!isRobolectric)
             .build()
 
         sharedPlayer = created
         return created
+    }
+
+    @Synchronized
+    fun getOrCreateMediaSession(
+        service: MediaSessionService,
+        sessionActivityPendingIntent: PendingIntent
+    ): MediaSession? {
+        val player = getOrCreatePlayer(service.applicationContext)
+        try {
+            sharedMediaSession?.release()
+        } catch (_: Throwable) {
+        }
+        sharedMediaSession = null
+
+        val created = runCatching {
+            MediaSession.Builder(service, player)
+                .setSessionActivity(sessionActivityPendingIntent)
+                .build()
+        }.getOrNull()
+        sharedMediaSession = created
+        return created
+    }
+
+    @Synchronized
+    fun releaseMediaSession(session: MediaSession?) {
+        if (session != null && session === sharedMediaSession) {
+            try {
+                session.release()
+            } catch (_: Throwable) {
+            }
+            sharedMediaSession = null
+        }
     }
 }
 
@@ -92,8 +127,6 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = DspEngineHolder.getOrCreatePlayer(applicationContext)
-
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -104,17 +137,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Release any previous MediaSession bound to the shared player before re-creating
-        try {
-            mediaSession?.release()
-        } catch (_: Throwable) {
-        }
-
-        mediaSession = runCatching {
-            MediaSession.Builder(this, player)
-                .setSessionActivity(sessionActivityPendingIntent)
-                .build()
-        }.getOrNull()
+        mediaSession = DspEngineHolder.getOrCreateMediaSession(this, sessionActivityPendingIntent)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -129,10 +152,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        mediaSession?.run {
-            release()
-            mediaSession = null
-        }
+        DspEngineHolder.releaseMediaSession(mediaSession)
+        mediaSession = null
         super.onDestroy()
     }
 }

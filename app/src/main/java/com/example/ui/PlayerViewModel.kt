@@ -113,10 +113,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _isPlaying.value = isPlaying
+            val p = activePlayer
+            _isPlaying.value = isPlaying || (p?.playWhenReady == true && p.playbackState == Player.STATE_READY)
             if (!isPlaying) {
                 persistCurrentPosition()
             }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            val p = activePlayer ?: return
+            _isPlaying.value = p.isPlaying || (playWhenReady && p.playbackState == Player.STATE_READY)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -124,6 +130,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val dur = p.duration
             if (dur != C.TIME_UNSET && dur > 0) {
                 _durationMs.value = dur
+            }
+            when (playbackState) {
+                Player.STATE_READY -> {
+                    _isPlaying.value = p.isPlaying || p.playWhenReady
+                }
+                Player.STATE_ENDED -> {
+                    _isPlaying.value = false
+                }
+                else -> Unit
             }
         }
 
@@ -137,10 +152,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             _isPlaying.value = false
-            // If an external persisted URI lost permission or was moved, fall back to built-in demo stem
-            val fallbackDemo = _tracks.value.firstOrNull { it.isBuiltInDemo && it.uriString != _currentTrack.value?.uriString }
-            if (fallbackDemo != null && _currentTrack.value?.isBuiltInDemo == false) {
-                playTrack(fallbackDemo, resumeSavedPosition = false, autoPlay = false)
+            // If an external persisted URI lost permission or failed to decode, fall back to built-in demo stem and play
+            val fallbackDemo = _tracks.value.firstOrNull {
+                it.isBuiltInDemo && it.uriString != _currentTrack.value?.uriString
+            } ?: _tracks.value.firstOrNull { it.isBuiltInDemo }
+            if (fallbackDemo != null && _currentTrack.value?.uriString != fallbackDemo.uriString) {
+                playTrack(fallbackDemo, resumeSavedPosition = false, autoPlay = true)
             }
         }
     }
@@ -252,7 +269,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     if (dur != C.TIME_UNSET && dur > 0) {
                         _durationMs.value = dur
                     }
-                    if (p.isPlaying) {
+                    val playingNow = p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_READY)
+                    if (_isPlaying.value != playingNow) {
+                        _isPlaying.value = playingNow
+                    }
+                    if (playingNow) {
                         saveTick++
                         if (saveTick >= 20) {
                             saveTick = 0
@@ -542,24 +563,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val targetTrack = _currentTrack.value ?: _tracks.value.first()
-        if (player.mediaItemCount == 0) {
-            playTrack(targetTrack, autoPlay = true)
+        if (player.mediaItemCount == 0 || player.currentMediaItem == null) {
+            playTrack(targetTrack, autoPlay = true, forceReload = true)
             return
         }
-        if (player.isPlaying) {
+        val currentlyActive = player.isPlaying ||
+            (player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING))
+        if (currentlyActive) {
             player.pause()
+            _isPlaying.value = false
             persistCurrentPosition()
         } else {
+            player.volume = 1.0f
             when (player.playbackState) {
                 Player.STATE_IDLE -> {
                     player.prepare()
+                    player.playWhenReady = true
                     player.play()
                 }
                 Player.STATE_ENDED -> {
                     player.seekTo(0L)
+                    player.playWhenReady = true
                     player.play()
                 }
                 else -> {
+                    player.playWhenReady = true
                     player.play()
                 }
             }
@@ -588,12 +616,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun playTrack(
         track: AudioTrackItem,
         resumeSavedPosition: Boolean = _workspaceState.value.autoResumeDjSets,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        forceReload: Boolean = false
     ) {
         if (activePlayer == null) {
             attachSharedPlayer()
         }
         val player = activePlayer ?: return
+
+        // If user taps the already loaded track in the library while it's loaded, toggle or start playback smoothly
+        if (!forceReload &&
+            autoPlay &&
+            _currentTrack.value?.uriString == track.uriString &&
+            player.mediaItemCount > 0 &&
+            player.currentMediaItem?.mediaId == track.uriString
+        ) {
+            if (player.isPlaying) {
+                player.pause()
+                _isPlaying.value = false
+                persistCurrentPosition()
+            } else {
+                player.volume = 1.0f
+                if (player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                } else if (player.playbackState == Player.STATE_ENDED) {
+                    player.seekTo(0L)
+                }
+                player.playWhenReady = true
+                player.play()
+            }
+            return
+        }
+
         persistCurrentPosition()
 
         val savedPos = if (resumeSavedPosition) track.lastPositionMs else 0L
@@ -618,10 +672,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
             .build()
 
+        player.volume = 1.0f
         player.setMediaItem(item, startPos)
         player.prepare()
         if (autoPlay) {
+            player.playWhenReady = true
             player.play()
+        } else {
+            player.playWhenReady = false
         }
     }
 
@@ -662,7 +720,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     pendingPlayOnInit = false
                     val player = activePlayer
                     if (player != null && player.mediaItemCount == 0) {
-                        playTrack(initial, autoPlay = shouldAutoPlay)
+                        playTrack(initial, autoPlay = shouldAutoPlay, forceReload = true)
                     } else {
                         _currentTrack.value = initial
                         _durationMs.value = initial.durationMs
@@ -720,7 +778,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.DURATION
             )
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 2000"
             try {
                 appContext.contentResolver.query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -842,6 +900,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun isUriReadable(uriString: String): Boolean {
+        return try {
+            val uri = Uri.parse(uriString)
+            when (uri.scheme?.lowercase()) {
+                "file" -> {
+                    val path = uri.path ?: return false
+                    val f = File(path)
+                    f.exists() && f.isFile && f.length() > 44L
+                }
+                "content" -> {
+                    appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        afd.length != 0L
+                    } ?: false
+                }
+                else -> false
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private suspend fun loadPersistedTracks(): List<AudioTrackItem> {
         val raw = runCatching { repository.getSavedTrackListMeta() }.getOrDefault("")
         if (raw.isBlank()) return emptyList()
@@ -849,15 +928,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val parts = line.split('\t')
             if (parts.size >= 4) {
                 val uriStr = parts[0]
-                val savedPos = runCatching { repository.getTrackPosition(uriStr) }.getOrDefault(0L)
-                AudioTrackItem(
-                    id = uriStr,
-                    uriString = uriStr,
-                    title = parts[1],
-                    artistOrFolder = parts[2],
-                    durationMs = parts[3].toLongOrNull() ?: 0L,
-                    lastPositionMs = savedPos
-                )
+                if (!isUriReadable(uriStr)) {
+                    null
+                } else {
+                    val savedPos = runCatching { repository.getTrackPosition(uriStr) }.getOrDefault(0L)
+                    AudioTrackItem(
+                        id = uriStr,
+                        uriString = uriStr,
+                        title = parts[1],
+                        artistOrFolder = parts[2],
+                        durationMs = parts[3].toLongOrNull() ?: 0L,
+                        lastPositionMs = savedPos
+                    )
+                }
             } else {
                 null
             }
@@ -867,11 +950,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun ensureSynthesizedClubStems(): List<AudioTrackItem> {
         val stemDir = File(appContext.filesDir, "dsp_reference_stems").apply { mkdirs() }
 
+        val stem1DurationSec = 24
+        val stem1ExpectedBytes = 44L + 44100L * stem1DurationSec * 4L
         val stem1File = File(stemDir, "dub_techno_sub_test_32hz.wav")
-        if (!stem1File.exists() || stem1File.length() < 40_000L) {
+        if (!stem1File.exists() || stem1File.length() != stem1ExpectedBytes) {
             writeSynthesizedClubWav(
                 targetFile = stem1File,
-                durationSeconds = 24,
+                durationSeconds = stem1DurationSec,
                 subFreqHz = 32.0,
                 kickFreqHz = 68.0,
                 mudBoost = 0.20,
@@ -879,11 +964,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
 
+        val stem2DurationSec = 20
+        val stem2ExpectedBytes = 44L + 44100L * stem2DurationSec * 4L
         val stem2File = File(stemDir, "boomy_warehouse_set_250hz.wav")
-        if (!stem2File.exists() || stem2File.length() < 40_000L) {
+        if (!stem2File.exists() || stem2File.length() != stem2ExpectedBytes) {
             writeSynthesizedClubWav(
                 targetFile = stem2File,
-                durationSeconds = 20,
+                durationSeconds = stem2DurationSec,
                 subFreqHz = 36.0,
                 kickFreqHz = 75.0,
                 mudBoost = 0.65,
@@ -927,8 +1014,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val sampleRate = 44100
         val totalFrames = sampleRate * durationSeconds
         val dataBytes = totalFrames * 4
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
 
-        FileOutputStream(targetFile).use { fos ->
+        FileOutputStream(tempFile).use { fos ->
             val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
             header.put("RIFF".toByteArray(Charsets.US_ASCII))
             header.putInt(36 + dataBytes)
@@ -981,7 +1069,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 fos.write(chunkBuf.array(), 0, framesToWrite * 4)
                 frameIdx += framesToWrite
             }
+            fos.fd.sync()
         }
+        if (targetFile.exists()) {
+            targetFile.delete()
+        }
+        tempFile.renameTo(targetFile)
     }
 
     override fun onCleared() {
