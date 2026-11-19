@@ -27,45 +27,45 @@ private val Context.dspDataStore: DataStore<Preferences> by preferencesDataStore
 class DspPreferencesRepository(private val context: Context) {
 
     companion object {
-        // --- Auto-EQ Keys ---
-        private val KEY_AUTO_EQ_ENABLED = booleanPreferencesKey("auto_eq_enabled")
-        private val KEY_AUTO_EQ_PRESET = stringPreferencesKey("auto_eq_preset")
-        private val KEY_AUTO_EQ_TARGET_0 = floatPreferencesKey("auto_eq_target_0")
-        private val KEY_AUTO_EQ_TARGET_1 = floatPreferencesKey("auto_eq_target_1")
-        private val KEY_AUTO_EQ_TARGET_2 = floatPreferencesKey("auto_eq_target_2")
-        private val KEY_AUTO_EQ_TARGET_3 = floatPreferencesKey("auto_eq_target_3")
-        private val KEY_AUTO_EQ_TARGET_4 = floatPreferencesKey("auto_eq_target_4")
-        private val KEY_AUTO_EQ_MAX_BOOST = floatPreferencesKey("auto_eq_max_boost")
-        private val KEY_AUTO_EQ_MAX_CUT = floatPreferencesKey("auto_eq_max_cut")
-        private val KEY_AUTO_EQ_TILT = floatPreferencesKey("auto_eq_tilt")
-        private val KEY_AUTO_EQ_SPEED = floatPreferencesKey("auto_eq_speed")
-        private val KEY_AUTO_EQ_FREEZE_DROP = floatPreferencesKey("auto_eq_freeze_drop")
+        // --- Auto-EQ Keys (v2 calibrated headroom-safe defaults) ---
+        private val KEY_AUTO_EQ_ENABLED = booleanPreferencesKey("auto_eq_enabled_v2")
+        private val KEY_AUTO_EQ_PRESET = stringPreferencesKey("auto_eq_preset_v2")
+        private val KEY_AUTO_EQ_TARGET_0 = floatPreferencesKey("auto_eq_target_0_v2")
+        private val KEY_AUTO_EQ_TARGET_1 = floatPreferencesKey("auto_eq_target_1_v2")
+        private val KEY_AUTO_EQ_TARGET_2 = floatPreferencesKey("auto_eq_target_2_v2")
+        private val KEY_AUTO_EQ_TARGET_3 = floatPreferencesKey("auto_eq_target_3_v2")
+        private val KEY_AUTO_EQ_TARGET_4 = floatPreferencesKey("auto_eq_target_4_v2")
+        private val KEY_AUTO_EQ_MAX_BOOST = floatPreferencesKey("auto_eq_max_boost_v2")
+        private val KEY_AUTO_EQ_MAX_CUT = floatPreferencesKey("auto_eq_max_cut_v2")
+        private val KEY_AUTO_EQ_TILT = floatPreferencesKey("auto_eq_tilt_v2")
+        private val KEY_AUTO_EQ_SPEED = floatPreferencesKey("auto_eq_speed_v2")
+        private val KEY_AUTO_EQ_FREEZE_DROP = floatPreferencesKey("auto_eq_freeze_drop_v2")
 
-        // --- Static EQ Keys ---
-        private val KEY_STATIC_EQ_ENABLED = booleanPreferencesKey("static_eq_enabled")
-        private val KEY_STATIC_EQ_PRESET = stringPreferencesKey("static_eq_preset")
-        private fun staticFreqKey(idx: Int) = floatPreferencesKey("static_eq_freq_$idx")
-        private fun staticGainKey(idx: Int) = floatPreferencesKey("static_eq_gain_$idx")
-        private fun staticQKey(idx: Int) = floatPreferencesKey("static_eq_q_$idx")
+        // --- Static EQ Keys (v2) ---
+        private val KEY_STATIC_EQ_ENABLED = booleanPreferencesKey("static_eq_enabled_v2")
+        private val KEY_STATIC_EQ_PRESET = stringPreferencesKey("static_eq_preset_v2")
+        private fun staticFreqKey(idx: Int) = floatPreferencesKey("static_eq_freq_v2_$idx")
+        private fun staticGainKey(idx: Int) = floatPreferencesKey("static_eq_gain_v2_$idx")
+        private fun staticQKey(idx: Int) = floatPreferencesKey("static_eq_q_v2_$idx")
 
-        // --- Dynamics Keys ---
-        private val KEY_DYN_ENABLED = booleanPreferencesKey("dyn_enabled")
-        private val KEY_DYN_PRESET = stringPreferencesKey("dyn_preset")
-        private val KEY_DYN_PRE_GAIN = floatPreferencesKey("dyn_pre_gain")
-        private val KEY_DYN_AGC_ENABLED = booleanPreferencesKey("dyn_agc_enabled")
-        private val KEY_DYN_TARGET_LOUDNESS = floatPreferencesKey("dyn_target_loudness")
-        private val KEY_DYN_MAX_BOOST = floatPreferencesKey("dyn_max_boost")
-        private val KEY_DYN_MAX_CUT = floatPreferencesKey("dyn_max_cut")
-        private val KEY_DYN_RMS_WINDOW = floatPreferencesKey("dyn_rms_window")
-        private val KEY_DYN_ATTACK = floatPreferencesKey("dyn_attack")
-        private val KEY_DYN_RELEASE = floatPreferencesKey("dyn_release")
-        private val KEY_DYN_FREEZE_THRESH = floatPreferencesKey("dyn_freeze_thresh")
-        private val KEY_DYN_SC_HP_FREQ = floatPreferencesKey("dyn_sc_hp_freq")
-        private val KEY_DYN_LIMITER_ENABLED = booleanPreferencesKey("dyn_limiter_enabled")
-        private val KEY_DYN_CEILING = floatPreferencesKey("dyn_ceiling")
-        private val KEY_DYN_SOFT_KNEE = floatPreferencesKey("dyn_soft_knee")
-        private val KEY_DYN_LOOKAHEAD = floatPreferencesKey("dyn_lookahead")
-        private val KEY_DYN_LIMITER_RELEASE = floatPreferencesKey("dyn_limiter_release")
+        // --- Dynamics Keys (v2 calibrated dual-detector AGC & lookahead limiter) ---
+        private val KEY_DYN_ENABLED = booleanPreferencesKey("dyn_enabled_v2")
+        private val KEY_DYN_PRESET = stringPreferencesKey("dyn_preset_v2")
+        private val KEY_DYN_PRE_GAIN = floatPreferencesKey("dyn_pre_gain_v2")
+        private val KEY_DYN_AGC_ENABLED = booleanPreferencesKey("dyn_agc_enabled_v2")
+        private val KEY_DYN_TARGET_LOUDNESS = floatPreferencesKey("dyn_target_loudness_v2")
+        private val KEY_DYN_MAX_BOOST = floatPreferencesKey("dyn_max_boost_v2")
+        private val KEY_DYN_MAX_CUT = floatPreferencesKey("dyn_max_cut_v2")
+        private val KEY_DYN_RMS_WINDOW = floatPreferencesKey("dyn_rms_window_v2")
+        private val KEY_DYN_ATTACK = floatPreferencesKey("dyn_attack_v2")
+        private val KEY_DYN_RELEASE = floatPreferencesKey("dyn_release_v2")
+        private val KEY_DYN_FREEZE_THRESH = floatPreferencesKey("dyn_freeze_thresh_v2")
+        private val KEY_DYN_SC_HP_FREQ = floatPreferencesKey("dyn_sc_hp_freq_v2")
+        private val KEY_DYN_LIMITER_ENABLED = booleanPreferencesKey("dyn_limiter_enabled_v2")
+        private val KEY_DYN_CEILING = floatPreferencesKey("dyn_ceiling_v2")
+        private val KEY_DYN_SOFT_KNEE = floatPreferencesKey("dyn_soft_knee_v2")
+        private val KEY_DYN_LOOKAHEAD = floatPreferencesKey("dyn_lookahead_v2")
+        private val KEY_DYN_LIMITER_RELEASE = floatPreferencesKey("dyn_limiter_release_v2")
 
         // --- Modular UI Workspace Keys ---
         private val KEY_UI_PROFILE = stringPreferencesKey("ui_workspace_profile")
@@ -105,32 +105,32 @@ class DspPreferencesRepository(private val context: Context) {
             AutoEqState.PRESET_CLUB_REFERENCE -> AutoEqState(
                 enabled = true,
                 presetName = AutoEqState.PRESET_CLUB_REFERENCE,
-                targetBandOffsetsDb = listOf(3.5f, 2.0f, -1.5f, -0.5f, -2.5f),
-                maxDynamicBoostDb = 4.0f,
+                targetBandOffsetsDb = listOf(2.0f, 1.5f, -2.0f, 0.0f, -1.0f),
+                maxDynamicBoostDb = 3.0f,
                 maxDynamicCutDb = -6.0f,
                 spectralTiltDb = 0.0f,
-                reactivitySpeedMs = 1500.0f,
+                reactivitySpeedMs = 1400.0f,
                 bandFreezeDropDb = -14.0f
             )
             AutoEqState.PRESET_TAME_BOOMY -> AutoEqState(
                 enabled = true,
                 presetName = AutoEqState.PRESET_TAME_BOOMY,
-                targetBandOffsetsDb = listOf(2.5f, 0.5f, -3.5f, 0.5f, -1.5f),
-                maxDynamicBoostDb = 2.5f,
+                targetBandOffsetsDb = listOf(1.5f, 0.0f, -3.5f, 0.5f, -1.0f),
+                maxDynamicBoostDb = 2.0f,
                 maxDynamicCutDb = -8.5f,
-                spectralTiltDb = 1.0f,
-                reactivitySpeedMs = 950.0f,
+                spectralTiltDb = 0.8f,
+                reactivitySpeedMs = 900.0f,
                 bandFreezeDropDb = -13.0f
             )
             AutoEqState.PRESET_REVIVE_VINYL -> AutoEqState(
                 enabled = true,
                 presetName = AutoEqState.PRESET_REVIVE_VINYL,
-                targetBandOffsetsDb = listOf(4.5f, 3.0f, -1.0f, 0.0f, -1.0f),
-                maxDynamicBoostDb = 6.5f,
-                maxDynamicCutDb = -4.5f,
-                spectralTiltDb = -1.2f,
-                reactivitySpeedMs = 1800.0f,
-                bandFreezeDropDb = -16.0f
+                targetBandOffsetsDb = listOf(3.0f, 2.2f, -1.2f, 0.0f, -0.5f),
+                maxDynamicBoostDb = 4.5f,
+                maxDynamicCutDb = -5.0f,
+                spectralTiltDb = -0.8f,
+                reactivitySpeedMs = 1600.0f,
+                bandFreezeDropDb = -15.0f
             )
             else -> AutoEqState(presetName = AutoEqState.PRESET_CUSTOM)
         }
@@ -152,22 +152,22 @@ class DspPreferencesRepository(private val context: Context) {
                     enabled = true,
                     presetName = StaticEqState.PRESET_ANALOG_DUB,
                     bands = listOf(
-                        base[0].copy(frequencyHz = 34.0f, gainDb = 3.8f, qFactor = 0.707f),
-                        base[1].copy(frequencyHz = 72.0f, gainDb = 1.8f, qFactor = 1.1f),
-                        base[2].copy(frequencyHz = 240.0f, gainDb = -2.0f, qFactor = 1.3f),
-                        base[3].copy(frequencyHz = 1100.0f, gainDb = -1.0f, qFactor = 0.9f),
-                        base[4].copy(frequencyHz = 9500.0f, gainDb = -1.5f, qFactor = 0.707f)
+                        base[0].copy(frequencyHz = 34.0f, gainDb = 2.6f, qFactor = 0.707f),
+                        base[1].copy(frequencyHz = 72.0f, gainDb = 1.2f, qFactor = 1.1f),
+                        base[2].copy(frequencyHz = 240.0f, gainDb = -2.2f, qFactor = 1.3f),
+                        base[3].copy(frequencyHz = 1100.0f, gainDb = -0.8f, qFactor = 0.9f),
+                        base[4].copy(frequencyHz = 9500.0f, gainDb = -1.2f, qFactor = 0.707f)
                     )
                 )
                 StaticEqState.PRESET_PUNCHY_TECHNO -> StaticEqState(
                     enabled = true,
                     presetName = StaticEqState.PRESET_PUNCHY_TECHNO,
                     bands = listOf(
-                        base[0].copy(frequencyHz = 32.0f, gainDb = 2.8f, qFactor = 0.707f),
-                        base[1].copy(frequencyHz = 78.0f, gainDb = 2.4f, qFactor = 1.35f),
-                        base[2].copy(frequencyHz = 260.0f, gainDb = -3.2f, qFactor = 1.5f),
-                        base[3].copy(frequencyHz = 1400.0f, gainDb = 1.5f, qFactor = 1.1f),
-                        base[4].copy(frequencyHz = 10500.0f, gainDb = 2.6f, qFactor = 0.707f)
+                        base[0].copy(frequencyHz = 32.0f, gainDb = 2.2f, qFactor = 0.707f),
+                        base[1].copy(frequencyHz = 78.0f, gainDb = 1.8f, qFactor = 1.35f),
+                        base[2].copy(frequencyHz = 260.0f, gainDb = -3.0f, qFactor = 1.5f),
+                        base[3].copy(frequencyHz = 1400.0f, gainDb = 1.0f, qFactor = 1.1f),
+                        base[4].copy(frequencyHz = 10500.0f, gainDb = 1.8f, qFactor = 0.707f)
                     )
                 )
                 else -> StaticEqState(presetName = StaticEqState.PRESET_CUSTOM, bands = base)
@@ -178,59 +178,59 @@ class DspPreferencesRepository(private val context: Context) {
             DynamicsState.PRESET_SET_AND_FORGET -> DynamicsState(
                 enabled = true,
                 presetName = DynamicsState.PRESET_SET_AND_FORGET,
-                preGainDb = 6.0f,
+                preGainDb = 3.5f,
                 agcEnabled = true,
-                targetLoudnessDb = -10.5f,
-                maxBoostDb = 10.0f,
-                maxCutDb = -6.0f,
-                rmsWindowSeconds = 2.5f,
-                attackTimeMs = 400.0f,
+                targetLoudnessDb = -13.5f,
+                maxBoostDb = 8.0f,
+                maxCutDb = -8.0f,
+                rmsWindowSeconds = 2.0f,
+                attackTimeMs = 220.0f,
                 releaseTimeMs = 2500.0f,
                 freezeThresholdDb = -36.0f,
                 sidechainHpFreqHz = 90.0f,
                 limiterEnabled = true,
-                ceilingDb = -0.15f,
+                ceilingDb = -0.20f,
                 softKneeWidthDb = 2.0f,
-                limiterLookaheadMs = 2.0f,
-                limiterReleaseMs = 80.0f
+                limiterLookaheadMs = 2.5f,
+                limiterReleaseMs = 120.0f
             )
             DynamicsState.PRESET_MAX_HARDWARE_BOOST -> DynamicsState(
                 enabled = true,
                 presetName = DynamicsState.PRESET_MAX_HARDWARE_BOOST,
-                preGainDb = 11.5f,
+                preGainDb = 7.0f,
                 agcEnabled = true,
-                targetLoudnessDb = -8.5f,
-                maxBoostDb = 14.0f,
-                maxCutDb = -6.0f,
-                rmsWindowSeconds = 2.0f,
-                attackTimeMs = 300.0f,
-                releaseTimeMs = 2000.0f,
+                targetLoudnessDb = -11.5f,
+                maxBoostDb = 10.5f,
+                maxCutDb = -8.5f,
+                rmsWindowSeconds = 1.8f,
+                attackTimeMs = 180.0f,
+                releaseTimeMs = 2200.0f,
                 freezeThresholdDb = -38.0f,
                 sidechainHpFreqHz = 100.0f,
                 limiterEnabled = true,
-                ceilingDb = -0.10f,
-                softKneeWidthDb = 3.0f,
-                limiterLookaheadMs = 2.5f,
-                limiterReleaseMs = 65.0f
+                ceilingDb = -0.15f,
+                softKneeWidthDb = 2.5f,
+                limiterLookaheadMs = 3.0f,
+                limiterReleaseMs = 110.0f
             )
             DynamicsState.PRESET_TRANSPARENT_MASTERING -> DynamicsState(
                 enabled = true,
                 presetName = DynamicsState.PRESET_TRANSPARENT_MASTERING,
-                preGainDb = 3.5f,
+                preGainDb = 2.0f,
                 agcEnabled = true,
-                targetLoudnessDb = -12.5f,
-                maxBoostDb = 6.5f,
-                maxCutDb = -4.5f,
-                rmsWindowSeconds = 3.5f,
-                attackTimeMs = 650.0f,
-                releaseTimeMs = 3800.0f,
+                targetLoudnessDb = -15.0f,
+                maxBoostDb = 5.5f,
+                maxCutDb = -6.5f,
+                rmsWindowSeconds = 3.0f,
+                attackTimeMs = 350.0f,
+                releaseTimeMs = 3500.0f,
                 freezeThresholdDb = -34.0f,
                 sidechainHpFreqHz = 85.0f,
                 limiterEnabled = true,
-                ceilingDb = -0.25f,
+                ceilingDb = -0.30f,
                 softKneeWidthDb = 1.5f,
-                limiterLookaheadMs = 2.0f,
-                limiterReleaseMs = 110.0f
+                limiterLookaheadMs = 2.5f,
+                limiterReleaseMs = 140.0f
             )
             else -> DynamicsState(presetName = DynamicsState.PRESET_CUSTOM)
         }
@@ -360,11 +360,11 @@ class DspPreferencesRepository(private val context: Context) {
         context.dspDataStore.edit { prefs ->
             prefs[KEY_AUTO_EQ_ENABLED] = state.enabled
             prefs[KEY_AUTO_EQ_PRESET] = state.presetName
-            prefs[KEY_AUTO_EQ_TARGET_0] = state.targetBandOffsetsDb.getOrElse(0) { 3.5f }
-            prefs[KEY_AUTO_EQ_TARGET_1] = state.targetBandOffsetsDb.getOrElse(1) { 2.0f }
-            prefs[KEY_AUTO_EQ_TARGET_2] = state.targetBandOffsetsDb.getOrElse(2) { -1.5f }
-            prefs[KEY_AUTO_EQ_TARGET_3] = state.targetBandOffsetsDb.getOrElse(3) { -0.5f }
-            prefs[KEY_AUTO_EQ_TARGET_4] = state.targetBandOffsetsDb.getOrElse(4) { -2.5f }
+            prefs[KEY_AUTO_EQ_TARGET_0] = state.targetBandOffsetsDb.getOrElse(0) { 2.0f }
+            prefs[KEY_AUTO_EQ_TARGET_1] = state.targetBandOffsetsDb.getOrElse(1) { 1.5f }
+            prefs[KEY_AUTO_EQ_TARGET_2] = state.targetBandOffsetsDb.getOrElse(2) { -2.0f }
+            prefs[KEY_AUTO_EQ_TARGET_3] = state.targetBandOffsetsDb.getOrElse(3) { 0.0f }
+            prefs[KEY_AUTO_EQ_TARGET_4] = state.targetBandOffsetsDb.getOrElse(4) { -1.0f }
             prefs[KEY_AUTO_EQ_MAX_BOOST] = state.maxDynamicBoostDb
             prefs[KEY_AUTO_EQ_MAX_CUT] = state.maxDynamicCutDb
             prefs[KEY_AUTO_EQ_TILT] = state.spectralTiltDb

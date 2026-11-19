@@ -4,9 +4,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -19,9 +21,9 @@ import com.example.dsp.CustomDspAudioProcessor
 import com.example.ui.MainActivity
 
 /**
- * Shared singleton bridge ensuring that the MediaSessionService and PlayerViewModel
- * share a single deterministic [ExoPlayer] and [CustomDspAudioProcessor] instance
- * without IPC deadlocks or dual-AudioSink conflicts.
+ * Shared singleton bridge ensuring that the MediaSessionService, hardware headset media buttons,
+ * and PlayerViewModel share a single deterministic [ExoPlayer], [MediaSession], and
+ * [CustomDspAudioProcessor] instance without IPC deadlocks or dual-AudioSink conflicts.
  */
 @OptIn(UnstableApi::class)
 object DspEngineHolder {
@@ -32,6 +34,21 @@ object DspEngineHolder {
 
     @Volatile
     private var sharedMediaSession: MediaSession? = null
+
+    @Volatile
+    var onTogglePlayPauseAction: (() -> Unit)? = null
+
+    @Volatile
+    var onPlayAction: (() -> Unit)? = null
+
+    @Volatile
+    var onPauseAction: (() -> Unit)? = null
+
+    @Volatile
+    var onNextTrackAction: (() -> Unit)? = null
+
+    @Volatile
+    var onPreviousTrackAction: (() -> Unit)? = null
 
     @Synchronized
     fun getOrCreatePlayer(context: Context): ExoPlayer {
@@ -78,7 +95,7 @@ object DspEngineHolder {
 
         val created = ExoPlayer.Builder(appContext, renderersFactory)
             .setAudioAttributes(audioAttributes, false)
-            .setHandleAudioBecomingNoisy(false)
+            .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NONE)
             .setUsePlatformDiagnostics(!isRobolectric)
             .build()
@@ -87,25 +104,215 @@ object DspEngineHolder {
         return created
     }
 
+    /**
+     * Handles hardware wired/wireless headset media key codes (`KEYCODE_HEADSETHOOK`,
+     * `KEYCODE_MEDIA_PLAY_PAUSE`, `KEYCODE_MEDIA_PLAY`, `KEYCODE_MEDIA_PAUSE`,
+     * `KEYCODE_MEDIA_NEXT`, `KEYCODE_MEDIA_PREVIOUS`).
+     * Returns true if the keyCode was recognized and handled.
+     */
+    fun dispatchMediaKeyEvent(keyCode: Int): Boolean {
+        val player = sharedPlayer
+        return when (keyCode) {
+            KeyEvent.KEYCODE_HEADSETHOOK,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                val toggleHook = onTogglePlayPauseAction
+                if (toggleHook != null) {
+                    toggleHook.invoke()
+                } else if (player != null) {
+                    val active = player.isPlaying ||
+                        (player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING))
+                    if (active) {
+                        player.pause()
+                    } else {
+                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                        else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                        player.playWhenReady = true
+                        player.play()
+                    }
+                }
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                val playHook = onPlayAction
+                if (playHook != null) {
+                    playHook.invoke()
+                } else if (player != null) {
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    else if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+                    player.playWhenReady = true
+                    player.play()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_STOP -> {
+                val pauseHook = onPauseAction
+                if (pauseHook != null) {
+                    pauseHook.invoke()
+                } else {
+                    player?.pause()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                onNextTrackAction?.invoke()
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                onPreviousTrackAction?.invoke()
+                true
+            }
+            else -> false
+        }
+    }
+
+    /**
+     * Extracts a [KeyEvent] from a `MEDIA_BUTTON` [Intent] and dispatches it on `ACTION_DOWN`.
+     */
+    fun handleMediaButtonIntent(intent: Intent?): Boolean {
+        if (intent == null || intent.action != Intent.ACTION_MEDIA_BUTTON) return false
+        @Suppress("DEPRECATION")
+        val keyEvent: KeyEvent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+        }
+        if (keyEvent != null) {
+            if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                return dispatchMediaKeyEvent(keyEvent.keyCode)
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun buildSessionPendingIntent(context: Context): PendingIntent {
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildForwardingSessionPlayer(delegate: ExoPlayer): Player {
+        return object : ForwardingPlayer(delegate) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands()
+                    .buildUpon()
+                    .add(Player.COMMAND_PLAY_PAUSE)
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun play() {
+                val playHook = onPlayAction
+                if (playHook != null) {
+                    playHook.invoke()
+                } else {
+                    if (delegate.playbackState == Player.STATE_IDLE) {
+                        delegate.prepare()
+                    } else if (delegate.playbackState == Player.STATE_ENDED) {
+                        delegate.seekTo(0L)
+                    }
+                    delegate.playWhenReady = true
+                    super.play()
+                }
+            }
+
+            override fun pause() {
+                val pauseHook = onPauseAction
+                if (pauseHook != null) {
+                    pauseHook.invoke()
+                } else {
+                    super.pause()
+                }
+            }
+
+            override fun seekToNext() {
+                val nextHook = onNextTrackAction
+                if (nextHook != null) nextHook.invoke() else super.seekToNext()
+            }
+
+            override fun seekToNextMediaItem() {
+                val nextHook = onNextTrackAction
+                if (nextHook != null) nextHook.invoke() else super.seekToNextMediaItem()
+            }
+
+            override fun seekToPrevious() {
+                val prevHook = onPreviousTrackAction
+                if (prevHook != null) prevHook.invoke() else super.seekToPrevious()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                val prevHook = onPreviousTrackAction
+                if (prevHook != null) prevHook.invoke() else super.seekToPreviousMediaItem()
+            }
+        }
+    }
+
+    /**
+     * Ensures an active [MediaSession] is registered with the Android OS so wired 3.5mm / USB-C
+     * headset inline buttons (`KEYCODE_HEADSETHOOK` / `KEYCODE_MEDIA_PLAY_PAUSE`) are routed
+     * to SubPulse DSP immediately on app startup.
+     */
+    @Synchronized
+    fun ensureMediaSession(context: Context): MediaSession? {
+        val existing = sharedMediaSession
+        if (existing != null) return existing
+
+        val appContext = context.applicationContext
+        val player = getOrCreatePlayer(appContext)
+        val forwardingPlayer = buildForwardingSessionPlayer(player)
+        val pendingIntent = buildSessionPendingIntent(appContext)
+
+        val callback = object : MediaSession.Callback {
+            override fun onMediaButtonEvent(
+                session: MediaSession,
+                controllerInfo: MediaSession.ControllerInfo,
+                mediaButtonIntent: Intent
+            ): Boolean {
+                if (handleMediaButtonIntent(mediaButtonIntent)) {
+                    return true
+                }
+                return super.onMediaButtonEvent(session, controllerInfo, mediaButtonIntent)
+            }
+        }
+
+        val created = runCatching {
+            MediaSession.Builder(appContext, forwardingPlayer)
+                .setSessionActivity(pendingIntent)
+                .setCallback(callback)
+                .build()
+        }.getOrNull()
+
+        sharedMediaSession = created
+        return created
+    }
+
     @Synchronized
     fun getOrCreateMediaSession(
         service: MediaSessionService,
         sessionActivityPendingIntent: PendingIntent
     ): MediaSession? {
-        val player = getOrCreatePlayer(service.applicationContext)
-        try {
-            sharedMediaSession?.release()
-        } catch (_: Throwable) {
-        }
-        sharedMediaSession = null
-
-        val created = runCatching {
-            MediaSession.Builder(service, player)
-                .setSessionActivity(sessionActivityPendingIntent)
-                .build()
-        }.getOrNull()
-        sharedMediaSession = created
-        return created
+        return ensureMediaSession(service.applicationContext)
     }
 
     @Synchronized
@@ -140,8 +347,15 @@ class PlaybackService : MediaSessionService() {
         mediaSession = DspEngineHolder.getOrCreateMediaSession(this, sessionActivityPendingIntent)
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (DspEngineHolder.handleMediaButtonIntent(intent)) {
+            return START_STICKY
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        return mediaSession
+        return mediaSession ?: DspEngineHolder.ensureMediaSession(applicationContext)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

@@ -81,7 +81,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _meteringState = MutableStateFlow(MeteringData())
     val meteringState: StateFlow<MeteringData> = _meteringState.asStateFlow()
 
-    private val _visualizerMode = MutableStateFlow(VisualizerMode.SPECTRUM_AUTO_EQ)
+    private val _visualizerMode = MutableStateFlow(VisualizerMode.CLASSIC_LEVEL_METER)
     val visualizerMode: StateFlow<VisualizerMode> = _visualizerMode.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(DspRackTab.LOUDNESS)
@@ -180,6 +180,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (dur != C.TIME_UNSET && dur > 0) {
                 _durationMs.value = dur
             }
+
+            DspEngineHolder.onTogglePlayPauseAction = { togglePlayPause() }
+            DspEngineHolder.onPlayAction = {
+                val p = activePlayer
+                val currentlyActive = p != null && (
+                    p.isPlaying ||
+                        (p.playWhenReady && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING))
+                    )
+                if (!currentlyActive) {
+                    togglePlayPause()
+                }
+            }
+            DspEngineHolder.onPauseAction = {
+                val p = activePlayer
+                val currentlyActive = p != null && (
+                    p.isPlaying ||
+                        (p.playWhenReady && (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING))
+                    )
+                if (currentlyActive) {
+                    togglePlayPause()
+                }
+            }
+            DspEngineHolder.onNextTrackAction = { skipToNextTrack() }
+            DspEngineHolder.onPreviousTrackAction = { skipToPreviousTrack() }
+            DspEngineHolder.ensureMediaSession(appContext)
         } catch (_: Throwable) {
         }
     }

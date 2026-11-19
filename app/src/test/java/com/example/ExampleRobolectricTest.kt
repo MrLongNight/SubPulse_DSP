@@ -240,7 +240,7 @@ class ExampleRobolectricTest {
         }
 
         if (capturedError != null) {
-            throw AssertionError("ExoPlayer encountered playback error: ${capturedError?.message}", capturedError)
+            throw AssertionError("ExoPlayer encountered playback error: ${capturedError.message}", capturedError)
         }
         assertTrue("Player should have a media item loaded", player.mediaItemCount > 0)
         assertTrue(
@@ -250,4 +250,157 @@ class ExampleRobolectricTest {
         assertTrue("ViewModel isPlaying state should be true during active playback", vm.isPlaying.value)
         assertTrue("DSP metering should measure active signal above -60 dBFS", vm.meteringState.value.peakLeftDb > -59.0f)
     }
+
+    @Test
+    fun `default settings boost quiet passages and prevent overdrive on hot 0dBFS dj drops`() {
+        val processor = CustomDspAudioProcessor(outputFloatPcm = true)
+        val defaultDyn = DynamicsState()
+        processor.updateAutoEqState(AutoEqState())
+        processor.updateStaticEqState(StaticEqState())
+        processor.updateDynamicsState(defaultDyn)
+        processor.setUiVisible(true)
+
+        val sr = 48000
+        processor.configure(AudioFormat(sr, 2, C.ENCODING_PCM_16BIT))
+
+        // Phase 1: Quiet DJ passage (-20 dBFS, ~0.10 amplitude) for 1.5 seconds -> AGC should boost
+        val quietFrames = sr + (sr / 2)
+        val quietBuf = ByteBuffer.allocateDirect(quietFrames * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until quietFrames) {
+            val t = i.toDouble() / sr
+            val sig = (sin(2.0 * PI * 40.0 * t) * 0.06 + sin(2.0 * PI * 400.0 * t) * 0.04)
+            val s = (sig * 32767.0).toInt().toShort()
+            quietBuf.putShort(s)
+            quietBuf.putShort(s)
+        }
+        quietBuf.flip()
+        processor.queueInput(quietBuf)
+        processor.getOutput()
+        val gainDuringQuiet = processor.meteringFlow.replayCache.lastOrNull()?.currentAgcGainDb ?: 0f
+        assertTrue("AGC should actively boost quiet DJ passage (got $gainDuringQuiet dB)", gainDuringQuiet > 1.0f)
+
+        // Phase 2: Sudden hot 0 dBFS drop (full-scale sub-bass + kick + synth) for 0.5 seconds
+        // Verify fast headroom guard pulls AGC gain down and output never clips ceilingDb
+        val hotFrames = sr / 2
+        val hotBuf = ByteBuffer.allocateDirect(hotFrames * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until hotFrames) {
+            val t = i.toDouble() / sr
+            val sig = (sin(2.0 * PI * 36.0 * t) * 0.55 + sin(2.0 * PI * 80.0 * t) * 0.30 + sin(2.0 * PI * 1200.0 * t) * 0.14)
+                .coerceIn(-0.99, 0.99)
+            val s = (sig * 32767.0).toInt().toShort()
+            hotBuf.putShort(s)
+            hotBuf.putShort(s)
+        }
+        hotBuf.flip()
+        processor.queueInput(hotBuf)
+        val hotOut = processor.getOutput()
+
+        val ceilingLinear = DspMath.dbToLinear(defaultDyn.ceilingDb) + 1e-4f
+        var maxHotPeak = 0f
+        while (hotOut.remaining() >= 4) {
+            val sample = abs(hotOut.float)
+            if (sample > maxHotPeak) maxHotPeak = sample
+        }
+
+        val gainDuringHotDrop = processor.meteringFlow.replayCache.lastOrNull()?.currentAgcGainDb ?: 0f
+        assertTrue(
+            "Fast headroom guard should reduce AGC gain on hot 0 dBFS drop (quiet=$gainDuringQuiet dB -> hot=$gainDuringHotDrop dB)",
+            gainDuringHotDrop < gainDuringQuiet && gainDuringHotDrop <= 0.0f
+        )
+        assertTrue(
+            "No sample during hot drop ($maxHotPeak) may exceed default ceiling ($ceilingLinear)",
+            maxHotPeak <= ceilingLinear
+        )
+    }
+
+    @Test
+    fun `5-band metering distinguishes bass-only overdrive from upper frequency bands`() {
+        val processor = CustomDspAudioProcessor(outputFloatPcm = true)
+        processor.updateAutoEqState(AutoEqState(enabled = false))
+        processor.updateStaticEqState(StaticEqState(enabled = false))
+        processor.updateDynamicsState(
+            DynamicsState(
+                enabled = true,
+                preGainDb = 12.0f,
+                agcEnabled = false,
+                limiterEnabled = true,
+                ceilingDb = -0.2f
+            )
+        )
+        processor.setUiVisible(true)
+
+        val sr = 48000
+        processor.configure(AudioFormat(sr, 2, C.ENCODING_PCM_16BIT))
+
+        // Feed a pure 35 Hz sub-bass sine at 0.85 amplitude (+12 dB preGain drives pre-limiter > +10 dBFS in 32Hz/75Hz bands)
+        val numFrames = sr / 2
+        val buf = ByteBuffer.allocateDirect(numFrames * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until numFrames) {
+            val t = i.toDouble() / sr
+            val subOnly = sin(2.0 * PI * 35.0 * t) * 0.85
+            val s = (subOnly * 32767.0).toInt().toShort()
+            buf.putShort(s)
+            buf.putShort(s)
+        }
+        buf.flip()
+        processor.queueInput(buf)
+        processor.getOutput()
+
+        val telemetry = processor.meteringFlow.replayCache.lastOrNull()
+        assertTrue("Telemetry should be emitted when UI is visible", telemetry != null)
+        val data = telemetry!!
+
+        assertTrue(
+            "Pre-limiter peak (${data.preLimiterPeakLeftDb} dBFS) should indicate overdrive > 0 dBFS",
+            data.preLimiterPeakLeftDb > 3.0f
+        )
+        assertTrue(
+            "32 Hz sub-bass band (${data.bandPeakDb[0]} dBFS) should report > 0 dBFS overload",
+            data.bandPeakDb[0] > 0.0f
+        )
+        assertTrue(
+            "1.2 kHz mid band (${data.bandPeakDb[3]} dBFS) should remain well below 0 dBFS when only sub-bass overdrives",
+            data.bandPeakDb[3] < -12.0f
+        )
+        assertTrue(
+            "10 kHz high band (${data.bandPeakDb[4]} dBFS) should remain well below 0 dBFS when only sub-bass overdrives",
+            data.bandPeakDb[4] < -20.0f
+        )
+    }
+
+    @Test
+    fun `wired headset media button key event and intent toggle play and pause reliably`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.ui.PlayerViewModel(app)
+        val mainShadowLooper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+
+        val deadline = System.currentTimeMillis() + 5000L
+        while (vm.tracks.value.isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+            mainShadowLooper.idle()
+        }
+        assertTrue("Tracks should be loaded", vm.tracks.value.isNotEmpty())
+        val player = com.example.service.DspEngineHolder.getOrCreatePlayer(app)
+        player.pause()
+        mainShadowLooper.idle()
+
+        // 1. Simulate wired headset inline button press (KEYCODE_HEADSETHOOK) via MEDIA_BUTTON Intent -> starts playback
+        val downIntent = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).apply {
+            putExtra(
+                android.content.Intent.EXTRA_KEY_EVENT,
+                android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_HEADSETHOOK)
+            )
+        }
+        val handledStart = com.example.service.DspEngineHolder.handleMediaButtonIntent(downIntent)
+        mainShadowLooper.idle()
+        assertTrue("KEYCODE_HEADSETHOOK intent should be handled", handledStart)
+        assertTrue("Player playWhenReady should become true after headset button press", player.playWhenReady)
+
+        // 2. Simulate second wired headset button press (KEYCODE_HEADSETHOOK) -> pauses playback
+        val handledPause = com.example.service.DspEngineHolder.dispatchMediaKeyEvent(android.view.KeyEvent.KEYCODE_HEADSETHOOK)
+        mainShadowLooper.idle()
+        assertTrue("Second KEYCODE_HEADSETHOOK should be handled", handledPause)
+        assertFalse("Player playWhenReady should become false after second headset button press", player.playWhenReady)
+    }
 }
+

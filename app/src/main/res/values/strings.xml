@@ -3,9 +3,9 @@
     <string name="header_agc_gain">AGC GAIN</string>
     <string name="header_frozen">FROZEN</string>
     <string name="header_limiter_gr">LIMITER GR</string>
-    <string name="vis_mode_spectrum">SPECTRUM + AUTO-EQ</string>
-    <string name="vis_mode_scope">SCOPE / WAVE</string>
-    <string name="vis_mode_pulse">CLUB PULSE</string>
+    <string name="vis_mode_classic_level">CLASSIC LEVEL &amp; BANDS</string>
+    <string name="vis_mode_spectrum">RTA SPECTRUM (dBFS / Hz)</string>
+    <string name="vis_mode_scope">WAVE &amp; CLIPPING SCOPE</string>
     <string name="vis_mode_off">OFF (PURE AUDIO)</string>
     <string name="tab_loudness">LOUDNESS</string>
     <string name="tab_auto_eq">AUTO-EQ</string>

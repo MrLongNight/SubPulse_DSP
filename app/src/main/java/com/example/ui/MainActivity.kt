@@ -100,6 +100,8 @@ import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.StudioTextMuted
 import com.example.ui.theme.StudioTextPrimary
 import com.example.ui.theme.StudioTextSecondary
+import android.view.KeyEvent
+import com.example.service.DspEngineHolder
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -115,6 +117,15 @@ class MainActivity : ComponentActivity() {
                 SubPulseDspStudioScreen(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event == null || event.repeatCount == 0) {
+            if (DspEngineHolder.dispatchMediaKeyEvent(keyCode)) {
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }
 

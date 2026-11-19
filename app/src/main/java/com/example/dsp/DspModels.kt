@@ -3,9 +3,9 @@ package com.example.dsp
 import kotlin.math.pow
 
 enum class VisualizerMode(val displayName: String) {
-    SPECTRUM_AUTO_EQ("SPECTRUM + AUTO-EQ"),
-    SCOPE_WAVE("SCOPE / WAVE"),
-    CLUB_PULSE("CLUB PULSE"),
+    CLASSIC_LEVEL_METER("CLASSIC LEVEL & BANDS"),
+    SPECTRUM_AUTO_EQ("RTA SPECTRUM (dBFS / Hz)"),
+    SCOPE_WAVE("WAVE & CLIPPING SCOPE"),
     OFF("OFF (PURE AUDIO)")
 }
 
@@ -20,8 +20,8 @@ enum class DspRackTab(val title: String) {
  * Modular UI elements that the user can freely show/hide, resize, and reorder via drag & drop.
  */
 enum class UiModuleId(val title: String, val subtitle: String) {
-    PRECISION_METER("dBFS & AGC Telemetry", "True-Peak/RMS LEDs, AGC Gain & Limiter GR"),
-    VISUALIZER("Realtime Audio Analyzer", "2048-FFT Spectrum, Auto-EQ Curve, Scope & Pulse"),
+    PRECISION_METER("Classic Level & Clip Meter", "Calibrated L/R dBFS Bargraph, 0 dB Clip & 5-Band Overload"),
+    VISUALIZER("Multi-Band Level & RTA Analyzer", "Classic 5-Band Level Meter, Calibrated RTA Spectrum & Clip Scope"),
     TRANSPORT_PLAYER("DJ Set Transport Deck", "Seekbar, Play/Pause & -1m / -15s / +15s / +1m Jumps"),
     QUICK_DSP_STRIP("DSP Signal Chain Strip", "Instant 1-Tap Bypass & Active Preset Overview"),
     DSP_RACK("Mastering & EQ Rack", "Granular Loudness, Dynamic Auto-EQ & Parametric EQ"),
@@ -104,11 +104,11 @@ data class UiWorkspaceState(
 data class AutoEqState(
     val enabled: Boolean = true,
     val presetName: String = PRESET_CLUB_REFERENCE,
-    val targetBandOffsetsDb: List<Float> = listOf(3.5f, 2.0f, -1.5f, -0.5f, -2.5f),
-    val maxDynamicBoostDb: Float = 4.0f,
+    val targetBandOffsetsDb: List<Float> = listOf(2.0f, 1.5f, -2.0f, 0.0f, -1.0f),
+    val maxDynamicBoostDb: Float = 3.0f,
     val maxDynamicCutDb: Float = -6.0f,
     val spectralTiltDb: Float = 0.0f,
-    val reactivitySpeedMs: Float = 1500.0f,
+    val reactivitySpeedMs: Float = 1400.0f,
     val bandFreezeDropDb: Float = -14.0f
 ) {
     companion object {
@@ -151,7 +151,7 @@ data class StaticEqState(
                 label = "Band 1 · Deep Sub Shelf",
                 filterType = BiquadFilter.FilterType.LOW_SHELF,
                 frequencyHz = 32.0f,
-                gainDb = 2.0f,
+                gainDb = 1.6f,
                 qFactor = 0.707f,
                 minFreqHz = 20.0f,
                 maxFreqHz = 65.0f
@@ -181,7 +181,7 @@ data class StaticEqState(
                 label = "Band 4 · Synth / Vocal Presence",
                 filterType = BiquadFilter.FilterType.PEAKING,
                 frequencyHz = 1200.0f,
-                gainDb = 1.0f,
+                gainDb = 0.8f,
                 qFactor = 1.0f,
                 minFreqHz = 500.0f,
                 maxFreqHz = 4500.0f
@@ -191,7 +191,7 @@ data class StaticEqState(
                 label = "Band 5 · Hi-Hat Air Shelf",
                 filterType = BiquadFilter.FilterType.HIGH_SHELF,
                 frequencyHz = 10000.0f,
-                gainDb = 2.0f,
+                gainDb = 1.4f,
                 qFactor = 0.707f,
                 minFreqHz = 4000.0f,
                 maxFreqHz = 18000.0f
@@ -203,21 +203,21 @@ data class StaticEqState(
 data class DynamicsState(
     val enabled: Boolean = true,
     val presetName: String = PRESET_SET_AND_FORGET,
-    val preGainDb: Float = 6.0f,
+    val preGainDb: Float = 3.5f,
     val agcEnabled: Boolean = true,
-    val targetLoudnessDb: Float = -10.5f,
-    val maxBoostDb: Float = 10.0f,
-    val maxCutDb: Float = -6.0f,
-    val rmsWindowSeconds: Float = 2.5f,
-    val attackTimeMs: Float = 400.0f,
+    val targetLoudnessDb: Float = -13.5f,
+    val maxBoostDb: Float = 8.0f,
+    val maxCutDb: Float = -8.0f,
+    val rmsWindowSeconds: Float = 2.0f,
+    val attackTimeMs: Float = 220.0f,
     val releaseTimeMs: Float = 2500.0f,
     val freezeThresholdDb: Float = -36.0f,
     val sidechainHpFreqHz: Float = 90.0f,
     val limiterEnabled: Boolean = true,
-    val ceilingDb: Float = -0.15f,
+    val ceilingDb: Float = -0.20f,
     val softKneeWidthDb: Float = 2.0f,
-    val limiterLookaheadMs: Float = 2.0f,
-    val limiterReleaseMs: Float = 80.0f
+    val limiterLookaheadMs: Float = 2.5f,
+    val limiterReleaseMs: Float = 120.0f
 ) {
     companion object {
         const val PRESET_SET_AND_FORGET = "Set-And-Forget Leveler"
@@ -232,10 +232,17 @@ data class MeteringData(
     val peakRightDb: Float = -60.0f,
     val rmsLeftDb: Float = -60.0f,
     val rmsRightDb: Float = -60.0f,
+    val preLimiterPeakLeftDb: Float = -60.0f,
+    val preLimiterPeakRightDb: Float = -60.0f,
+    val peakHoldLeftDb: Float = -60.0f,
+    val peakHoldRightDb: Float = -60.0f,
     val currentAgcGainDb: Float = 0.0f,
     val isAgcFrozen: Boolean = false,
     val limiterGainReductionDb: Float = 0.0f,
     val dynamicEqGainsDb: FloatArray = FloatArray(5) { 0.0f },
+    val bandPeakDb: FloatArray = FloatArray(5) { -60.0f },
+    val bandRmsDb: FloatArray = FloatArray(5) { -60.0f },
+    val bandPeakHoldDb: FloatArray = FloatArray(5) { -60.0f },
     val fftMagnitudesDb: FloatArray = FloatArray(64) { -60.0f },
     val waveformSamples: FloatArray = FloatArray(128) { 0.0f },
     val subBassEnergyDb: Float = -60.0f
@@ -247,11 +254,18 @@ data class MeteringData(
             peakRightDb == other.peakRightDb &&
             rmsLeftDb == other.rmsLeftDb &&
             rmsRightDb == other.rmsRightDb &&
+            preLimiterPeakLeftDb == other.preLimiterPeakLeftDb &&
+            preLimiterPeakRightDb == other.preLimiterPeakRightDb &&
+            peakHoldLeftDb == other.peakHoldLeftDb &&
+            peakHoldRightDb == other.peakHoldRightDb &&
             currentAgcGainDb == other.currentAgcGainDb &&
             isAgcFrozen == other.isAgcFrozen &&
             limiterGainReductionDb == other.limiterGainReductionDb &&
             subBassEnergyDb == other.subBassEnergyDb &&
             dynamicEqGainsDb.contentEquals(other.dynamicEqGainsDb) &&
+            bandPeakDb.contentEquals(other.bandPeakDb) &&
+            bandRmsDb.contentEquals(other.bandRmsDb) &&
+            bandPeakHoldDb.contentEquals(other.bandPeakHoldDb) &&
             fftMagnitudesDb.contentEquals(other.fftMagnitudesDb) &&
             waveformSamples.contentEquals(other.waveformSamples)
     }
@@ -261,11 +275,18 @@ data class MeteringData(
         result = 31 * result + peakRightDb.hashCode()
         result = 31 * result + rmsLeftDb.hashCode()
         result = 31 * result + rmsRightDb.hashCode()
+        result = 31 * result + preLimiterPeakLeftDb.hashCode()
+        result = 31 * result + preLimiterPeakRightDb.hashCode()
+        result = 31 * result + peakHoldLeftDb.hashCode()
+        result = 31 * result + peakHoldRightDb.hashCode()
         result = 31 * result + currentAgcGainDb.hashCode()
         result = 31 * result + isAgcFrozen.hashCode()
         result = 31 * result + limiterGainReductionDb.hashCode()
         result = 31 * result + subBassEnergyDb.hashCode()
         result = 31 * result + dynamicEqGainsDb.contentHashCode()
+        result = 31 * result + bandPeakDb.contentHashCode()
+        result = 31 * result + bandRmsDb.contentHashCode()
+        result = 31 * result + bandPeakHoldDb.contentHashCode()
         result = 31 * result + fftMagnitudesDb.contentHashCode()
         result = 31 * result + waveformSamples.contentHashCode()
         return result
