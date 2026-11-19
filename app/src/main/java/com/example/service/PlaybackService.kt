@@ -38,6 +38,22 @@ object DspEngineHolder {
         val appContext = context.applicationContext
         val isRobolectric = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
 
+        val dspProcessorChain = object : androidx.media3.common.audio.AudioProcessorChain {
+            private val processors = arrayOf<androidx.media3.common.audio.AudioProcessor>(processor)
+
+            override fun getAudioProcessors(): Array<androidx.media3.common.audio.AudioProcessor> = processors
+
+            override fun applyPlaybackParameters(
+                playbackParameters: androidx.media3.common.PlaybackParameters
+            ): androidx.media3.common.PlaybackParameters = playbackParameters
+
+            override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean = false
+
+            override fun getMediaDuration(playoutDuration: Long): Long = playoutDuration
+
+            override fun getSkippedOutputFrameCount(): Long = 0L
+        }
+
         val renderersFactory = object : DefaultRenderersFactory(appContext) {
             override fun buildAudioSink(
                 context: Context,
@@ -47,7 +63,7 @@ object DspEngineHolder {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(true)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(processor))
+                    .setAudioProcessorChain(dspProcessorChain)
                     .build()
             }
         }

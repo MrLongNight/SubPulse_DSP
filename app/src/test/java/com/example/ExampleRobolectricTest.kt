@@ -166,4 +166,44 @@ class ExampleRobolectricTest {
         assertTrue(service != null)
         controller.destroy()
     }
+
+    @Test
+    fun `default audio sink configures and processes 16bit pcm with custom dsp processor chain`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val processor = CustomDspAudioProcessor()
+        val chain = object : androidx.media3.common.audio.AudioProcessorChain {
+            private val processors = arrayOf<androidx.media3.common.audio.AudioProcessor>(processor)
+            override fun getAudioProcessors(): Array<androidx.media3.common.audio.AudioProcessor> = processors
+            override fun applyPlaybackParameters(playbackParameters: androidx.media3.common.PlaybackParameters): androidx.media3.common.PlaybackParameters =
+                playbackParameters
+            override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean): Boolean = false
+            override fun getMediaDuration(playoutDuration: Long): Long = playoutDuration
+            override fun getSkippedOutputFrameCount(): Long = 0L
+        }
+        val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(true)
+            .setAudioProcessorChain(chain)
+            .build()
+
+        val format16 = androidx.media3.common.Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.AUDIO_RAW)
+            .setPcmEncoding(C.ENCODING_PCM_16BIT)
+            .setChannelCount(2)
+            .setSampleRate(44100)
+            .build()
+
+        sink.configure(format16, 0, null)
+        sink.play()
+
+        val numFrames = 1024
+        val inputBuf = ByteBuffer.allocateDirect(numFrames * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until numFrames) {
+            val s = (sin(2.0 * PI * 40.0 * i / 44100.0) * 16000.0).toInt().toShort()
+            inputBuf.putShort(s)
+            inputBuf.putShort(s)
+        }
+        inputBuf.flip()
+
+        sink.handleBuffer(inputBuf, 0L, 1)
+    }
 }

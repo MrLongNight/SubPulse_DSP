@@ -108,6 +108,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var activePlayer: Player? = null
     private var meteringCollectorJob: Job? = null
     private var positionTickerJob: Job? = null
+    @Volatile
+    private var pendingPlayOnInit: Boolean = false
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -130,6 +132,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val found = _tracks.value.find { it.id == id || it.uriString == id }
             if (found != null) {
                 _currentTrack.value = found
+            }
+        }
+
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            _isPlaying.value = false
+            // If an external persisted URI lost permission or was moved, fall back to built-in demo stem
+            val fallbackDemo = _tracks.value.firstOrNull { it.isBuiltInDemo && it.uriString != _currentTrack.value?.uriString }
+            if (fallbackDemo != null && _currentTrack.value?.isBuiltInDemo == false) {
+                playTrack(fallbackDemo, resumeSavedPosition = false, autoPlay = false)
             }
         }
     }
@@ -526,18 +537,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             attachSharedPlayer()
         }
         val player = activePlayer ?: return
-        if (player.mediaItemCount == 0 && _tracks.value.isNotEmpty()) {
-            playTrack(_tracks.value.first())
+        if (_tracks.value.isEmpty()) {
+            pendingPlayOnInit = true
+            return
+        }
+        val targetTrack = _currentTrack.value ?: _tracks.value.first()
+        if (player.mediaItemCount == 0) {
+            playTrack(targetTrack, autoPlay = true)
             return
         }
         if (player.isPlaying) {
             player.pause()
             persistCurrentPosition()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.seekTo(0L)
+            when (player.playbackState) {
+                Player.STATE_IDLE -> {
+                    player.prepare()
+                    player.play()
+                }
+                Player.STATE_ENDED -> {
+                    player.seekTo(0L)
+                    player.play()
+                }
+                else -> {
+                    player.play()
+                }
             }
-            player.play()
         }
     }
 
@@ -560,7 +585,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         persistCurrentPosition()
     }
 
-    fun playTrack(track: AudioTrackItem, resumeSavedPosition: Boolean = _workspaceState.value.autoResumeDjSets) {
+    fun playTrack(
+        track: AudioTrackItem,
+        resumeSavedPosition: Boolean = _workspaceState.value.autoResumeDjSets,
+        autoPlay: Boolean = true
+    ) {
         if (activePlayer == null) {
             attachSharedPlayer()
         }
@@ -575,6 +604,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         _currentTrack.value = track.copy(lastPositionMs = startPos)
+        _currentPositionMs.value = startPos
         _durationMs.value = track.durationMs
 
         val item = MediaItem.Builder()
@@ -590,7 +620,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         player.setMediaItem(item, startPos)
         player.prepare()
-        player.play()
+        if (autoPlay) {
+            player.play()
+        }
     }
 
     fun skipToNextTrack() {
@@ -625,8 +657,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             withContext(Dispatchers.Main) {
                 _tracks.value = combined
                 if (_currentTrack.value == null && combined.isNotEmpty()) {
-                    _currentTrack.value = combined.first()
-                    _durationMs.value = combined.first().durationMs
+                    val initial = combined.first()
+                    val shouldAutoPlay = pendingPlayOnInit
+                    pendingPlayOnInit = false
+                    val player = activePlayer
+                    if (player != null && player.mediaItemCount == 0) {
+                        playTrack(initial, autoPlay = shouldAutoPlay)
+                    } else {
+                        _currentTrack.value = initial
+                        _durationMs.value = initial.durationMs
+                    }
                 }
             }
         }
@@ -796,8 +836,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         runCatching { repository.saveTrackListMeta(serialized) }
         withContext(Dispatchers.Main) {
             _tracks.value = merged
-            if (_currentTrack.value == null && merged.isNotEmpty()) {
-                playTrack(merged.first())
+            if (newItems.isNotEmpty()) {
+                playTrack(newItems.first(), autoPlay = true)
             }
         }
     }
