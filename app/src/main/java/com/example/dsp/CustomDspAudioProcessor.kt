@@ -421,7 +421,11 @@ class CustomDspAudioProcessor(
         val staticEq = staticEqRef.get()
         val dyn = dynamicsRef.get()
         val fixedGainDbSnapshot = fixedSetGainDb
-        val fixedGainLinear = fixedGainDbSnapshot?.let { 10.0.pow(it / 20.0) } ?: 1.0
+        // Model compensation is applied only on a detected headphone route by PlaybackService.
+        // Include it in fixed-set mode too; the existing lookahead limiter remains the peak guard.
+        val fixedGainLinear = fixedGainDbSnapshot?.let {
+            10.0.pow((it + deviceLoudnessCompensationDb) / 20.0)
+        } ?: 1.0
         val uiActive = isUiVisible.get()
         val analyzerActive = uiActive && detailedVisualizationEnabled.get()
 
