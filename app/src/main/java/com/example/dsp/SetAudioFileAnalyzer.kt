@@ -112,7 +112,7 @@ object SetAudioFileAnalyzer {
             }
 
             analyzer.finish(intensity, allowPartial = true)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         } finally {
             runCatching { decoder?.stop() }
