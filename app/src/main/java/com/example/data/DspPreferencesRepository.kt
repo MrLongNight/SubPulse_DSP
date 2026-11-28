@@ -80,6 +80,7 @@ class DspPreferencesRepository(private val context: Context) {
         private val KEY_SAVED_TRACKS_META = stringPreferencesKey("saved_tracks_meta_v1")
         private val KEY_HIDDEN_TRACK_IDS = stringPreferencesKey("hidden_track_ids_v1")
         private val KEY_AUDIO_DEFAULTS_VERSION = intPreferencesKey("audio_defaults_version")
+        private val KEY_MINIMAL_LAYOUT_VERSION = intPreferencesKey("minimal_layout_version")
         private fun trackPositionKey(trackKey: String) = longPreferencesKey("pos_${trackKey.hashCode()}")
 
         val AUTO_EQ_PRESETS = listOf(
@@ -444,6 +445,22 @@ class DspPreferencesRepository(private val context: Context) {
                     prefs[KEY_DYN_LIMITER_RELEASE] = defaults.limiterReleaseMs
                 }
                 prefs[KEY_AUDIO_DEFAULTS_VERSION] = 1
+            }
+
+            // Existing installs can retain the old four-card "Super Minimal" layout.
+            // Update only the named preset; never overwrite a user-created CUSTOM layout.
+            if ((prefs[KEY_MINIMAL_LAYOUT_VERSION] ?: 0) < 1) {
+                val storedProfile = prefs[KEY_UI_PROFILE]
+                val hasStoredLayout = prefs[KEY_UI_MODULES_SERIALIZED] != null
+                val isLegacyMinimal = storedProfile == UiWorkspaceProfile.SUPER_MINIMAL.name ||
+                    (storedProfile == null && !hasStoredLayout)
+                if (isLegacyMinimal) {
+                    prefs[KEY_UI_PROFILE] = UiWorkspaceProfile.SUPER_MINIMAL.name
+                    prefs[KEY_UI_MODULES_SERIALIZED] = serializeModules(
+                        UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.SUPER_MINIMAL)
+                    )
+                }
+                prefs[KEY_MINIMAL_LAYOUT_VERSION] = 1
             }
         }
     }
