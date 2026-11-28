@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -115,6 +117,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var activePlayer: Player? = null
     private var meteringCollectorJob: Job? = null
     private var positionTickerJob: Job? = null
+    private val libraryMutationMutex = Mutex()
     @Volatile
     private var pendingPlayOnInit: Boolean = false
 
@@ -797,11 +800,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val generatedStems = ensureSynthesizedClubStems()
             val savedList = loadPersistedTracks()
             val hiddenIds = repository.getHiddenTrackIds()
-            val combined = (savedList + generatedStems).distinctBy { it.uriString }.map { item ->
+            val initialTracks = (savedList + generatedStems).distinctBy { it.uriString }.map { item ->
                 val savedPos = runCatching { repository.getTrackPosition(item.uriString) }.getOrDefault(0L)
                 item.copy(lastPositionMs = savedPos)
             }
             withContext(Dispatchers.Main) {
+                // A permission-triggered MediaStore scan can finish before this initial load.
+                // Merge the already discovered rows instead of replacing them.
+                val combined = (initialTracks + _tracks.value).distinctBy { it.uriString }
                 _tracks.value = combined
                 _hiddenTrackIds.value = hiddenIds
                 DeveloperDiagnostics.record("library", "initialised tracks=" + combined.size + ", hidden=" + hiddenIds.size)
@@ -983,17 +989,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private suspend fun mergeAndPersistTracks(newItems: List<AudioTrackItem>, autoPlayFirst: Boolean = true) {
         if (newItems.isEmpty()) return
-        val merged = (newItems + _tracks.value).distinctBy { it.uriString }
-        val serialized = merged.filter { !it.isBuiltInDemo }.joinToString(separator = "\n") { item ->
-            "${item.uriString}\t${item.title.replace("\t", " ")}\t${item.artistOrFolder.replace("\t", " ")}\t${item.durationMs}"
-        }
-        runCatching { repository.saveTrackListMeta(serialized) }
-        withContext(Dispatchers.Main) {
-            _tracks.value = merged
-            if (autoPlayFirst && newItems.isNotEmpty()) {
-                playTrack(newItems.first(), autoPlay = true)
+        libraryMutationMutex.withLock {
+            val merged = withContext(Dispatchers.Main) {
+                // Compute against the latest state on Main so concurrent scans/imports cannot
+                // overwrite rows discovered by an earlier operation.
+                val updated = (newItems + _tracks.value).distinctBy { it.uriString }
+                _tracks.value = updated
+                if (autoPlayFirst) playTrack(newItems.first(), autoPlay = true)
+                DeveloperDiagnostics.record("library", "merged=" + newItems.size + ", total=" + updated.size)
+                updated
             }
-            DeveloperDiagnostics.record("library", "merged=" + newItems.size + ", total=" + merged.size)
+            val serialized = merged.filter { !it.isBuiltInDemo }.joinToString(separator = "\n") { item ->
+                "${item.uriString}\t${item.title.replace("\t", " ")}\t${item.artistOrFolder.replace("\t", " ")}\t${item.durationMs}"
+            }
+            runCatching { repository.saveTrackListMeta(serialized) }
+                .onFailure { DeveloperDiagnostics.recordException("library-persist", it) }
         }
     }
 
