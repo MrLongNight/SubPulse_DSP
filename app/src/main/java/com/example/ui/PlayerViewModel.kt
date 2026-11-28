@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.documentfile.provider.DocumentFile
@@ -16,7 +17,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import com.example.BuildConfig
 import com.example.data.DspPreferencesRepository
+import com.example.diagnostics.DeveloperDiagnostics
 import com.example.dsp.AudioTrackItem
 import com.example.dsp.AutoEqState
 import com.example.dsp.CustomDspAudioProcessor
@@ -49,6 +52,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -81,7 +85,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _meteringState = MutableStateFlow(MeteringData())
     val meteringState: StateFlow<MeteringData> = _meteringState.asStateFlow()
 
-    private val _visualizerMode = MutableStateFlow(VisualizerMode.CLASSIC_LEVEL_METER)
+    private val _visualizerMode = MutableStateFlow(VisualizerMode.OFF)
     val visualizerMode: StateFlow<VisualizerMode> = _visualizerMode.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(DspRackTab.LOUDNESS)
@@ -89,6 +93,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _tracks = MutableStateFlow<List<AudioTrackItem>>(emptyList())
     val tracks: StateFlow<List<AudioTrackItem>> = _tracks.asStateFlow()
+
+    private val _hiddenTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val hiddenTrackIds: StateFlow<Set<String>> = _hiddenTrackIds.asStateFlow()
 
     private val _currentTrack = MutableStateFlow<AudioTrackItem?>(null)
     val currentTrack: StateFlow<AudioTrackItem?> = _currentTrack.asStateFlow()
@@ -151,6 +158,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            DeveloperDiagnostics.recordException("player", error)
             _isPlaying.value = false
             // If an external persisted URI lost permission or failed to decode, fall back to built-in demo stem and play
             val fallbackDemo = _tracks.value.firstOrNull {
@@ -163,6 +171,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        DeveloperDiagnostics.record("app", "PlayerViewModel initialized")
         attachSharedPlayer()
         loadInitialPreferencesAndSetupDebouncedPersistence()
         setUiVisible(true)
@@ -212,6 +221,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun loadInitialPreferencesAndSetupDebouncedPersistence() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
+                repository.migrateAudioDefaultsIfRequired()
                 val loadedAuto = repository.autoEqFlow.first()
                 val loadedStatic = repository.staticEqFlow.first()
                 val loadedDyn = repository.dynamicsFlow.first()
@@ -225,7 +235,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 dspProcessor.updateAutoEqState(loadedAuto)
                 dspProcessor.updateStaticEqState(loadedStatic)
                 dspProcessor.updateDynamicsState(loadedDyn)
-            }
+            }.onFailure { DeveloperDiagnostics.recordException("preferences-load", it) }
 
             // Debounced non-blocking background persistence so rapid slider drags never queue DataStore locks
             launch {
@@ -325,7 +335,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setVisualizerMode(mode: VisualizerMode) {
         _visualizerMode.value = mode
-        dspProcessor.setUiVisible(_isUiActive.value)
+        dspProcessor.setDetailedVisualizationEnabled(
+            mode == VisualizerMode.SPECTRUM_AUTO_EQ || mode == VisualizerMode.SCOPE_WAVE
+        )
+        DeveloperDiagnostics.record("visualizer", "mode=" + mode.name)
     }
 
     fun selectTab(tab: DspRackTab) {
@@ -575,6 +588,55 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         dspProcessor.updateDynamicsState(newState)
     }
 
+    fun recordAudioPermission(granted: Boolean) {
+        DeveloperDiagnostics.record("permission", "READ_MEDIA_AUDIO granted=" + granted)
+    }
+
+    fun toggleTrackVisibility(track: AudioTrackItem) {
+        val updated = _hiddenTrackIds.value.toMutableSet()
+        val key = track.uriString
+        if (!updated.add(key)) updated.remove(key)
+        _hiddenTrackIds.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.saveHiddenTrackIds(updated) }
+                .onFailure { DeveloperDiagnostics.recordException("library-hide", it) }
+        }
+        DeveloperDiagnostics.record("library", "track visibility changed, hidden=" + updated.size)
+    }
+
+    fun exportDiagnosticLog(destination: Uri) {
+        DeveloperDiagnostics.record("export", "diagnostic export requested")
+        val player = activePlayer
+        val meter = _meteringState.value
+        val report = buildString {
+            appendLine("SubPulse DSP diagnostic report")
+            appendLine("App version: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")")
+            appendLine("Device: " + Build.MANUFACTURER + " " + Build.MODEL)
+            appendLine("Android API: " + Build.VERSION.SDK_INT)
+            appendLine("Tracks: " + _tracks.value.size + "; hidden: " + _hiddenTrackIds.value.size)
+            appendLine("Playback: state=" + player?.playbackState + ", playing=" + player?.isPlaying + ", positionMs=" + player?.currentPosition)
+            appendLine("DSP: enabled=" + _dynamicsState.value.enabled + ", AGC=" + _dynamicsState.value.agcEnabled + ", target=" + _dynamicsState.value.targetLoudnessDb + " dBFS")
+            appendLine("Auto-EQ enabled=" + _autoEqState.value.enabled + "; Static-EQ enabled=" + _staticEqState.value.enabled)
+            appendLine("Meter L/R peak=" + meter.preLimiterPeakLeftDb + "/" + meter.preLimiterPeakRightDb + " dBFS")
+            appendLine("Meter L/R RMS=" + meter.rmsLeftDb + "/" + meter.rmsRightDb + " dBFS")
+            appendLine("AGC gain=" + meter.currentAgcGainDb + " dB; limiter GR=" + meter.limiterGainReductionDb + " dB")
+            appendLine("Clip L/R=" + meter.preLimiterClipLeft + "/" + meter.preLimiterClipRight)
+            appendLine("Note: track names, media URIs and file paths are intentionally excluded.")
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val output = appContext.contentResolver.openOutputStream(destination, "wt")
+                    ?: error("Unable to open selected export destination")
+                output.bufferedWriter(StandardCharsets.UTF_8).use {
+                    it.write(DeveloperDiagnostics.exportText(report))
+                }
+                DeveloperDiagnostics.record("export", "diagnostic export completed")
+            }.onFailure {
+                DeveloperDiagnostics.recordException("diagnostic-export", it)
+            }
+        }
+    }
+
     // =========================================================================
     // Transport & DJ-Set Navigation (-1m, -15s, +15s, +1m)
     // =========================================================================
@@ -682,6 +744,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             0L
         }
 
+        DeveloperDiagnostics.record("player", "load track durationMs=" + track.durationMs + ", autoPlay=" + autoPlay)
         _currentTrack.value = track.copy(lastPositionMs = startPos)
         _currentPositionMs.value = startPos
         _durationMs.value = track.durationMs
@@ -709,7 +772,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun skipToNextTrack() {
-        val list = _tracks.value
+        val list = _tracks.value.filterNot { it.uriString in _hiddenTrackIds.value }
         if (list.isEmpty()) return
         val current = _currentTrack.value
         val idx = list.indexOfFirst { it.uriString == current?.uriString }
@@ -718,7 +781,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun skipToPreviousTrack() {
-        val list = _tracks.value
+        val list = _tracks.value.filterNot { it.uriString in _hiddenTrackIds.value }
         if (list.isEmpty()) return
         val current = _currentTrack.value
         val idx = list.indexOfFirst { it.uriString == current?.uriString }
@@ -733,12 +796,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val generatedStems = ensureSynthesizedClubStems()
             val savedList = loadPersistedTracks()
+            val hiddenIds = repository.getHiddenTrackIds()
             val combined = (savedList + generatedStems).distinctBy { it.uriString }.map { item ->
                 val savedPos = runCatching { repository.getTrackPosition(item.uriString) }.getOrDefault(0L)
                 item.copy(lastPositionMs = savedPos)
             }
             withContext(Dispatchers.Main) {
                 _tracks.value = combined
+                _hiddenTrackIds.value = hiddenIds
+                DeveloperDiagnostics.record("library", "initialised tracks=" + combined.size + ", hidden=" + hiddenIds.size)
                 if (_currentTrack.value == null && combined.isNotEmpty()) {
                     val initial = combined.first()
                     val shouldAutoPlay = pendingPlayOnInit
@@ -795,6 +861,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun scanDeviceMediaStoreAudio() {
+        DeveloperDiagnostics.record("library", "MediaStore scan started")
         viewModelScope.launch(Dispatchers.IO) {
             val found = mutableListOf<AudioTrackItem>()
             val projection = arrayOf(
@@ -803,12 +870,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.DURATION
             )
-            val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 2000"
+            val existingPositions = _tracks.value.associate { it.uriString to it.lastPositionMs }
             try {
                 appContext.contentResolver.query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                     projection,
-                    selection,
+                    null,
                     null,
                     "${MediaStore.Audio.Media.DATE_ADDED} DESC"
                 )?.use { cursor ->
@@ -816,7 +883,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                     val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                     val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                    while (cursor.moveToNext() && found.size < 200) {
+                    while (cursor.moveToNext()) {
                         val id = cursor.getLong(idCol)
                         val title = cursor.getString(titleCol) ?: "Track $id"
                         val artist = cursor.getString(artistCol) ?: "Local Media"
@@ -825,7 +892,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                             id
                         )
-                        val savedPos = runCatching { repository.getTrackPosition(contentUri.toString()) }.getOrDefault(0L)
+                        val savedPos = existingPositions[contentUri.toString()] ?: 0L
                         found.add(
                             AudioTrackItem(
                                 id = contentUri.toString(),
@@ -838,10 +905,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }
-            } catch (_: SecurityException) {
+            } catch (error: SecurityException) {
+                DeveloperDiagnostics.recordException("library-permission", error)
+            } catch (error: Throwable) {
+                DeveloperDiagnostics.recordException("library-scan", error)
             }
+            DeveloperDiagnostics.record("library", "MediaStore scan completed tracks=" + found.size)
             if (found.isNotEmpty()) {
-                mergeAndPersistTracks(found)
+                mergeAndPersistTracks(found, autoPlayFirst = false)
             }
         }
     }
@@ -910,7 +981,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private suspend fun mergeAndPersistTracks(newItems: List<AudioTrackItem>) {
+    private suspend fun mergeAndPersistTracks(newItems: List<AudioTrackItem>, autoPlayFirst: Boolean = true) {
         if (newItems.isEmpty()) return
         val merged = (newItems + _tracks.value).distinctBy { it.uriString }
         val serialized = merged.filter { !it.isBuiltInDemo }.joinToString(separator = "\n") { item ->
@@ -919,9 +990,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         runCatching { repository.saveTrackListMeta(serialized) }
         withContext(Dispatchers.Main) {
             _tracks.value = merged
-            if (newItems.isNotEmpty()) {
+            if (autoPlayFirst && newItems.isNotEmpty()) {
                 playTrack(newItems.first(), autoPlay = true)
             }
+            DeveloperDiagnostics.record("library", "merged=" + newItems.size + ", total=" + merged.size)
         }
     }
 

@@ -6,6 +6,7 @@ import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.DspPreferencesRepository
+import com.example.diagnostics.DeveloperDiagnostics
 import com.example.dsp.AutoEqState
 import com.example.dsp.BiquadFilter
 import com.example.dsp.CustomDspAudioProcessor
@@ -77,6 +78,73 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `dBFS conversion reports calibrated values below old minus 60 dB floor`() {
+        assertEquals(0.0f, DspMath.linearAmplitudeToDbfs(1.0), 0.001f)
+        assertEquals(-20.0f, DspMath.linearAmplitudeToDbfs(0.1), 0.01f)
+        assertEquals(3.5218f, DspMath.linearAmplitudeToDbfs(1.5), 0.01f)
+        assertEquals(-80.0f, DspMath.linearAmplitudeToDbfs(0.0001, minDb = -100.0f), 0.01f)
+        assertEquals(-96.0f, DspMath.linearAmplitudeToDbfs(0.0), 0.0f)
+    }
+
+    @Test
+    fun `AGC target gain respects peak headroom before boost and cut limits`() {
+        val quietTrackGain = DspMath.calculateAgcTargetGainDb(
+            targetLoudnessDb = -14.5,
+            measuredLoudnessDb = -22.5,
+            maxHeadroomSafeGainDb = 3.0,
+            maxBoostDb = 6.0,
+            maxCutDb = -12.0
+        )
+        assertEquals(3.0, quietTrackGain, 0.0001)
+
+        val loudTrackGain = DspMath.calculateAgcTargetGainDb(
+            targetLoudnessDb = -14.5,
+            measuredLoudnessDb = -8.0,
+            maxHeadroomSafeGainDb = 0.0,
+            maxBoostDb = 6.0,
+            maxCutDb = -12.0
+        )
+        assertEquals(-6.5, loudTrackGain, 0.0001)
+
+        val extremeQuietGain = DspMath.calculateAgcTargetGainDb(
+            targetLoudnessDb = -14.5,
+            measuredLoudnessDb = -50.0,
+            maxHeadroomSafeGainDb = 30.0,
+            maxBoostDb = 6.0,
+            maxCutDb = -12.0
+        )
+        assertEquals(6.0, extremeQuietGain, 0.0001)
+    }
+
+    @Test
+    fun `default playback configuration keeps tonal processing neutral`() {
+        val autoEq = AutoEqState()
+        val staticEq = StaticEqState()
+        val dynamics = DynamicsState()
+
+        assertFalse("Dynamic spectral correction is opt-in by default", autoEq.enabled)
+        assertFalse("Static EQ is bypassed by default", staticEq.enabled)
+        assertTrue("Flat EQ preset contains no gain changes", staticEq.bands.all { it.gainDb == 0.0f })
+        assertTrue("Broadband level matching stays enabled", dynamics.enabled && dynamics.agcEnabled)
+        assertEquals(-14.5f, dynamics.targetLoudnessDb, 0.001f)
+        assertEquals(-1.0f, dynamics.ceilingDb, 0.001f)
+    }
+
+    @Test
+    fun `developer diagnostics scrub local media paths and retain readable event details`() {
+        DeveloperDiagnostics.record(
+            "test",
+            "failed to open content://media/external/audio/123 file:///storage/emulated/0/Music/private-set.flac"
+        )
+        val exported = DeveloperDiagnostics.exportText("Unit test diagnostics")
+        assertTrue(exported.contains("Unit test diagnostics"))
+        assertTrue(exported.contains("[media-uri]"))
+        assertTrue(exported.contains("[storage-path]"))
+        assertFalse(exported.contains("content://media/external/audio/123"))
+        assertFalse(exported.contains("private-set.flac"))
+    }
+
+    @Test
     fun `custom dsp processor enforces brickwall ceiling and processes 16bit pcm to float`() {
         val processor = CustomDspAudioProcessor()
         val dynState = DynamicsState(
@@ -130,9 +198,13 @@ class ExampleRobolectricTest {
         val minimal = UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.SUPER_MINIMAL)
         val hifi = UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.HIFI_NERD)
 
-        // Super Minimal hides dense meters & rack while keeping Transport & Compact Visualizer visible
+        // Super Minimal keeps only player, precision meter, essential loudness controls and full library.
         assertTrue(minimal.first().id == UiModuleId.TRANSPORT_PLAYER && minimal.first().visible)
-        assertFalse(minimal.find { it.id == UiModuleId.DSP_RACK }!!.visible)
+        assertTrue(minimal.find { it.id == UiModuleId.PRECISION_METER }!!.visible)
+        assertTrue(minimal.find { it.id == UiModuleId.DSP_RACK }!!.visible)
+        assertTrue(minimal.find { it.id == UiModuleId.TRACK_LIBRARY }!!.visible)
+        assertFalse(minimal.find { it.id == UiModuleId.VISUALIZER }!!.visible)
+        assertFalse(minimal.find { it.id == UiModuleId.QUICK_DSP_STRIP }!!.visible)
 
         // HiFi Nerd enables all 6 modules in Expanded/Standard sizes
         assertTrue(hifi.all { it.visible })
@@ -328,6 +400,7 @@ class ExampleRobolectricTest {
             )
         )
         processor.setUiVisible(true)
+        processor.setDetailedVisualizationEnabled(true)
 
         val sr = 48000
         processor.configure(AudioFormat(sr, 2, C.ENCODING_PCM_16BIT))
@@ -366,6 +439,8 @@ class ExampleRobolectricTest {
             "10 kHz high band (${data.bandPeakDb[4]} dBFS) should remain well below 0 dBFS when only sub-bass overdrives",
             data.bandPeakDb[4] < -20.0f
         )
+        assertTrue("Left pre-limiter channel should be flagged at or above 0 dBFS", data.preLimiterClipLeft)
+        assertTrue("Right pre-limiter channel should be flagged at or above 0 dBFS", data.preLimiterClipRight)
     }
 
     @Test

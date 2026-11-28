@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.ExpandLess
@@ -158,6 +159,8 @@ fun DspRackSection(
     onPickFolderClick: () -> Unit,
     onScanMediaStoreClick: () -> Unit,
     onPlayTrack: (AudioTrackItem) -> Unit,
+    hiddenTrackIds: Set<String> = emptySet(),
+    onToggleTrackVisibility: (AudioTrackItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val forceExpandAll = displaySize == UiModuleSize.EXPANDED || alwaysExpandExpert
@@ -247,7 +250,9 @@ fun DspRackSection(
                         onPickFilesClick = onPickFilesClick,
                         onPickFolderClick = onPickFolderClick,
                         onScanMediaStoreClick = onScanMediaStoreClick,
-                        onPlayTrack = onPlayTrack
+                        onPlayTrack = onPlayTrack,
+                        hiddenTrackIds = hiddenTrackIds,
+                        onToggleTrackVisibility = onToggleTrackVisibility
                     )
                 }
             }
@@ -270,6 +275,8 @@ fun StandaloneLibraryModule(
     onPickFolderClick: () -> Unit,
     onScanMediaStoreClick: () -> Unit,
     onPlayTrack: (AudioTrackItem) -> Unit,
+    hiddenTrackIds: Set<String> = emptySet(),
+    onToggleTrackVisibility: (AudioTrackItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -313,7 +320,9 @@ fun StandaloneLibraryModule(
                 onPickFilesClick = onPickFilesClick,
                 onPickFolderClick = onPickFolderClick,
                 onScanMediaStoreClick = onScanMediaStoreClick,
-                onPlayTrack = onPlayTrack
+                onPlayTrack = onPlayTrack,
+                hiddenTrackIds = hiddenTrackIds,
+                onToggleTrackVisibility = onToggleTrackVisibility
             )
         }
     }
@@ -1013,64 +1022,40 @@ private fun LibraryContentList(
     onPickFilesClick: () -> Unit,
     onPickFolderClick: () -> Unit,
     onScanMediaStoreClick: () -> Unit,
-    onPlayTrack: (AudioTrackItem) -> Unit
+    onPlayTrack: (AudioTrackItem) -> Unit,
+    hiddenTrackIds: Set<String>,
+    onToggleTrackVisibility: (AudioTrackItem) -> Unit
 ) {
-    val visibleTracks = when (displaySize) {
-        UiModuleSize.COMPACT -> tracks.take(2)
-        UiModuleSize.STANDARD -> tracks.take(6)
-        UiModuleSize.EXPANDED -> tracks
-    }
+    var showHiddenTracks by remember { mutableStateOf(false) }
+    val visibleTracks = tracks.filter { showHiddenTracks || it.uriString !in hiddenTrackIds }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = onPickFilesClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = primaryAccent,
-                    contentColor = StudioOledBlack
-                ),
+                colors = ButtonDefaults.buttonColors(containerColor = primaryAccent, contentColor = StudioOledBlack),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("btn_pick_audio_files")
+                modifier = Modifier.weight(1f).testTag("btn_pick_audio_files")
             ) {
                 Icon(Icons.Filled.AudioFile, contentDescription = "Add Files", modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("FILES", fontFamily = SpaceGroteskFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp)
             }
-
             Button(
                 onClick = onPickFolderClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = StudioSurfaceElevated,
-                    contentColor = primaryAccent
-                ),
+                colors = ButtonDefaults.buttonColors(containerColor = StudioSurfaceElevated, contentColor = primaryAccent),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("btn_pick_folder")
+                modifier = Modifier.weight(1f).testTag("btn_pick_folder")
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = "Add Folder", modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("FOLDER", fontFamily = SpaceGroteskFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp)
             }
-
             Button(
                 onClick = onScanMediaStoreClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = StudioSurfaceElevated,
-                    contentColor = StudioAmber
-                ),
+                colors = ButtonDefaults.buttonColors(containerColor = StudioSurfaceElevated, contentColor = StudioAmber),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("btn_scan_mediastore")
+                modifier = Modifier.weight(1f).testTag("btn_scan_mediastore")
             ) {
                 Icon(Icons.Filled.LibraryMusic, contentDescription = "Scan Device", modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
@@ -1078,37 +1063,72 @@ private fun LibraryContentList(
             }
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = tracks.size.toString() + " audio tracks",
+                color = StudioTextSecondary,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 10.sp
+            )
+            if (hiddenTrackIds.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(7.dp)).background(StudioSurfaceElevated)
+                        .clickable { showHiddenTracks = !showHiddenTracks }
+                        .padding(horizontal = 8.dp, vertical = 5.dp).testTag("toggle_hidden_tracks"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (showHiddenTracks) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                        contentDescription = null, tint = primaryAccent, modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = (if (showHiddenTracks) "HIDE" else "SHOW") + " HIDDEN (" + hiddenTrackIds.size + ")",
+                        color = primaryAccent, fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold, fontSize = 9.sp
+                    )
+                }
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (visibleTracks.isEmpty()) {
+                Text(
+                    text = if (tracks.isEmpty()) "No audio tracks found. Allow audio access or select a folder." else "No visible tracks.",
+                    color = StudioTextMuted, fontFamily = PlusJakartaFontFamily, fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
             visibleTracks.forEach { track ->
                 val isCurrent = track.uriString == currentTrack?.uriString
-                val borderCol = if (isCurrent) primaryAccent else StudioBorderSubtle
+                val isHidden = track.uriString in hiddenTrackIds
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .background(if (isCurrent) StudioSurfaceElevated else StudioOledBlack)
-                        .border(1.dp, borderCol, RoundedCornerShape(12.dp))
-                        .clickable { onPlayTrack(track) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("track_item_${track.title.take(10)}"),
+                        .border(1.dp, if (isCurrent) primaryAccent else StudioBorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(start = 10.dp, end = 5.dp, top = 7.dp, bottom = 7.dp)
+                        .testTag("track_item_" + track.id.hashCode()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !isHidden) { onPlayTrack(track) }.padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
+                            modifier = Modifier.size(32.dp).clip(CircleShape)
                                 .background(if (isCurrent) primaryAccent.copy(alpha = 0.2f) else StudioSurfaceElevated),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isCurrent && isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (isCurrent && isPlaying) "Pause ${track.title}" else "Play ${track.title}",
+                                contentDescription = if (isCurrent && isPlaying) "Pause current track" else "Play track",
                                 tint = if (isCurrent) primaryAccent else StudioTextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1116,41 +1136,40 @@ private fun LibraryContentList(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = track.title,
-                                color = if (isCurrent) primaryAccent else StudioTextPrimary,
-                                fontFamily = SpaceGroteskFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = if (isHidden) StudioTextMuted else if (isCurrent) primaryAccent else StudioTextPrimary,
+                                fontFamily = SpaceGroteskFontFamily, fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = track.artistOrFolder,
-                                color = StudioTextSecondary,
-                                fontFamily = PlusJakartaFontFamily,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = track.artistOrFolder, color = StudioTextSecondary,
+                                fontFamily = PlusJakartaFontFamily, fontSize = 11.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = formatDurationHhMmSs(track.durationMs),
-                            color = StudioTextPrimary,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            text = formatDurationHhMmSs(track.durationMs), color = StudioTextPrimary,
+                            fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold
                         )
                         if (track.lastPositionMs > 1000L) {
                             Text(
-                                text = "RESUME @ ${formatDurationHhMmSs(track.lastPositionMs)}",
-                                color = StudioAmber,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
+                                text = "RESUME @ " + formatDurationHhMmSs(track.lastPositionMs),
+                                color = StudioAmber, fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 8.sp, fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = { onToggleTrackVisibility(track) },
+                        modifier = Modifier.size(34.dp).testTag("toggle_track_visibility_" + track.id.hashCode())
+                    ) {
+                        Icon(
+                            imageVector = if (isHidden) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                            contentDescription = if (isHidden) "Show track" else "Hide track",
+                            tint = if (isHidden) primaryAccent else StudioTextMuted,
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                 }
             }
@@ -1354,7 +1373,8 @@ fun WorkspaceSettingsDialog(
         autoResumeSets: Boolean,
         showFooter: Boolean
     ) -> Unit,
-    onResetDefaults: () -> Unit
+    onResetDefaults: () -> Unit,
+    onExportLogs: () -> Unit
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -1727,6 +1747,32 @@ fun WorkspaceSettingsDialog(
                             )
                         }
                     )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(
+                        text = "DEVELOPER DIAGNOSTICS",
+                        color = StudioTextSecondary,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = "Exportiert DSP-, Player- und Fehlerereignisse. Mediennamen und URIs werden ausgelassen.",
+                        color = StudioTextMuted,
+                        fontFamily = PlusJakartaFontFamily,
+                        fontSize = 10.sp
+                    )
+                    Button(
+                        onClick = onExportLogs,
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioSurfaceElevated, contentColor = primaryAccent),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("btn_export_diagnostic_log")
+                    ) {
+                        Icon(Icons.Filled.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("EXPORT LOG FILE", fontFamily = SpaceGroteskFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
 
                 // Reset & Done Footer Buttons

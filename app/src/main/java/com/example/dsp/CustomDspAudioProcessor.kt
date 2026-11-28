@@ -51,7 +51,7 @@ class CustomDspAudioProcessor(
         private const val SCOPE_SAMPLES = 128
         private const val MAX_LOOKAHEAD_SAMPLES = 512 // Covers up to 5.0 ms at 96 kHz
         private const val AUTO_EQ_UPDATE_INTERVAL = 32
-        private const val MIN_DB = -60.0f
+        private const val MIN_DB = -96.0f
         private const val EPSILON = 1e-12
     }
 
@@ -64,6 +64,7 @@ class CustomDspAudioProcessor(
     private val staticEqDirty = AtomicBoolean(true)
     private val dynamicsDirty = AtomicBoolean(true)
     private val isUiVisible = AtomicBoolean(true)
+    private val detailedVisualizationEnabled = AtomicBoolean(false)
 
     private val _meteringFlow = MutableSharedFlow<MeteringData>(
         replay = 1,
@@ -103,7 +104,7 @@ class CustomDspAudioProcessor(
     private val agcSidechainHpFilter = BiquadFilter()
     private val agcSidechainKFilter = BiquadFilter()
     private var agcSidechainMeanSquare: Double = 1e-4
-    private var agcFastFullRangeMeanSquare: Double = 1e-4
+    private var agcWarmupSamples: Int = 0
     private var agcFastPeakEnv: Double = 0.0
     private var currentAgcGainDb: Double = 0.0
     private var isAgcFrozenState: Boolean = false
@@ -231,6 +232,10 @@ class CustomDspAudioProcessor(
         isUiVisible.set(visible)
     }
 
+    fun setDetailedVisualizationEnabled(enabled: Boolean) {
+        detailedVisualizationEnabled.set(enabled)
+    }
+
     override fun configure(inputAudioFormat: AudioFormat): AudioFormat {
         if (inputAudioFormat.channelCount != 1 && inputAudioFormat.channelCount != 2) {
             throw UnhandledAudioFormatException(inputAudioFormat)
@@ -255,7 +260,7 @@ class CustomDspAudioProcessor(
             if (outputFloatPcm) C.ENCODING_PCM_FLOAT else C.ENCODING_PCM_16BIT
         )
 
-        meterEmitIntervalSamples = (sampleRateHz / 45.0).toInt().coerceAtLeast(256)
+        meterEmitIntervalSamples = (sampleRateHz / 20.0).toInt().coerceAtLeast(512)
         rebuildLogBins(sampleRateHz)
         configureAllFilters(immediate = true)
         return outputAudioFormat
@@ -404,6 +409,7 @@ class CustomDspAudioProcessor(
         val staticEq = staticEqRef.get()
         val dyn = dynamicsRef.get()
         val uiActive = isUiVisible.get()
+        val analyzerActive = uiActive && detailedVisualizationEnabled.get()
 
         // Precompute per-sample time constants outside the sample loop (zero allocation)
         val reactSec = (autoEq.reactivitySpeedMs.toDouble().coerceIn(200.0, 5000.0)) * 0.001
@@ -413,9 +419,9 @@ class CustomDspAudioProcessor(
         val autoEqFastOverloadCutAlpha = 1.0 - exp(-AUTO_EQ_UPDATE_INTERVAL.toDouble() / (sampleRateHz * (reactSec * 0.08).coerceAtLeast(0.03)))
 
         val preGainLinear = if (dyn.enabled) 10.0.pow(dyn.preGainDb.toDouble() / 20.0) else 1.0
-        val rmsWindowSec = dyn.rmsWindowSeconds.toDouble().coerceIn(0.5, 5.0)
+        val rmsWindowSec = dyn.rmsWindowSeconds.toDouble().coerceIn(1.0, 12.0)
         val agcRmsAlpha = 1.0 - exp(-1.0 / (sampleRateHz * rmsWindowSec))
-        val agcFastRmsAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.12)) // 120 ms fast full-range energy tracker
+        val agcWarmupAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 1.5))
         val agcPeakAttackAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.0025)) // 2.5 ms fast transient crest detector
         val agcPeakReleaseAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.220)) // 220 ms smooth crest decay
         val agcAttackAlpha = 1.0 - exp(-1.0 / (sampleRateHz * (dyn.attackTimeMs.toDouble().coerceIn(50.0, 2000.0) * 0.001)))
@@ -580,28 +586,30 @@ class CustomDspAudioProcessor(
                     val hpFiltered = agcSidechainHpFilter.processMonoDetector(sidechainMono)
                     val kWeighted = agcSidechainKFilter.processMonoDetector(hpFiltered)
                     val scSq = kWeighted * kWeighted
-                    agcSidechainMeanSquare += (scSq - agcSidechainMeanSquare) * agcRmsAlpha
+                    // Acquire a track's loudness quickly, then use the slow programme window.
+                    // This is a detector-only path: the resulting gain is identical for L/R.
+                    val rmsAlpha = if (agcWarmupSamples < (sampleRateHz * 1.5).toInt()) {
+                        agcWarmupSamples++
+                        agcWarmupAlpha
+                    } else {
+                        agcRmsAlpha
+                    }
+                    agcSidechainMeanSquare += (scSq - agcSidechainMeanSquare) * rmsAlpha
 
-                    // 2. Fast full-range energy & peak-crest headroom detector (prevents overdrive on drops & hot passages)
-                    val fullRangeSq = 0.5 * (sampleL * sampleL + sampleR * sampleR)
-                    agcFastFullRangeMeanSquare += (fullRangeSq - agcFastFullRangeMeanSquare) * agcFastRmsAlpha
+                    // The fast peak detector is a headroom constraint only, never the loudness target.
                     val preAgcPeak = max(abs(sampleL), abs(sampleR))
                     if (preAgcPeak > agcFastPeakEnv) {
                         agcFastPeakEnv += (preAgcPeak - agcFastPeakEnv) * agcPeakAttackAlpha
                     } else {
                         agcFastPeakEnv += (preAgcPeak - agcFastPeakEnv) * agcPeakReleaseAlpha
                     }
-
-                    // Combine K-weighted sidechain RMS (+2.5 dB sub-bass HPF compensation) with full-range energy
                     val kLoudnessDb = 10.0 * log10(max(agcSidechainMeanSquare, EPSILON))
-                    val compensatedSidechainDb = kLoudnessDb + 2.5
-                    val fastFullRangeDb = 10.0 * log10(max(agcFastFullRangeMeanSquare, EPSILON))
-                    val effectiveLoudnessDb = max(compensatedSidechainDb, fastFullRangeDb - 1.5)
+                    val effectiveLoudnessDb = kLoudnessDb + 2.5
 
                     // Maximum gain allowed before fast peak envelope would exceed ceilingDb + 0.6 dB
                     // (guarantees loud DJ set passages are automatically turned down instead of overdriven)
                     val fastPeakDb = 20.0 * log10(max(agcFastPeakEnv, 1e-6))
-                    val maxHeadroomSafeGainDb = (ceilingDbDouble + 0.6) - fastPeakDb
+                    val maxHeadroomSafeGainDb = (ceilingDbDouble - 1.0) - fastPeakDb
 
                     if (kLoudnessDb < dyn.freezeThresholdDb.toDouble()) {
                         // DJ Break Freeze: Hold currentAgcGainDb steady during quiet breakdowns,
@@ -616,15 +624,16 @@ class CustomDspAudioProcessor(
                         }
                     } else {
                         isAgcFrozenState = false
-                        val rawNeededGainDb = dyn.targetLoudnessDb.toDouble() - effectiveLoudnessDb
-                        val headroomBoundedGainDb = min(rawNeededGainDb, maxHeadroomSafeGainDb)
-                        val targetAgcDb = headroomBoundedGainDb.coerceIn(
-                            dyn.maxCutDb.toDouble(),
-                            dyn.maxBoostDb.toDouble()
+                        val targetAgcDb = DspMath.calculateAgcTargetGainDb(
+                            targetLoudnessDb = dyn.targetLoudnessDb.toDouble(),
+                            measuredLoudnessDb = effectiveLoudnessDb,
+                            maxHeadroomSafeGainDb = maxHeadroomSafeGainDb,
+                            maxBoostDb = dyn.maxBoostDb.toDouble(),
+                            maxCutDb = dyn.maxCutDb.toDouble()
                         )
                         // Use fast overload attack (18 ms) if current gain is pushing peaks above safe ceiling headroom;
                         // otherwise use musical attackTimeMs / releaseTimeMs
-                        val isOverdrivingHeadroom = (fastPeakDb + currentAgcGainDb) > (ceilingDbDouble + 0.8)
+                        val isOverdrivingHeadroom = (fastPeakDb + currentAgcGainDb) > (ceilingDbDouble - 0.5)
                         val coeff = when {
                             targetAgcDb < currentAgcGainDb && isOverdrivingHeadroom -> agcFastOverloadAttackAlpha
                             targetAgcDb < currentAgcGainDb -> agcAttackAlpha
@@ -739,29 +748,27 @@ class CustomDspAudioProcessor(
                 accumSumSqR += sampleR * sampleR
                 accumCount++
 
-                // Sample-accurate 5-Band Frequency Overload & Level Measurement (32Hz, 75Hz, 250Hz, 1.2kHz, 10kHz)
-                val monoPreLimiter = 0.5 * (preLimiterL + preLimiterR)
-                for (b in 0 until NUM_AUTO_EQ_BANDS) {
-                    val bandOut = postMeterBandFilters[b].processMonoDetector(monoPreLimiter) * postMeterBandGainComp[b]
-                    val absBand = abs(bandOut)
-                    if (absBand > accumBandPeak[b]) accumBandPeak[b] = absBand
-                    accumBandSumSq[b] += bandOut * bandOut
+                if (analyzerActive) {
+                    // Optional 5-band and FFT analysis; the normal player skips this whole branch.
+                    val monoPreLimiter = 0.5 * (preLimiterL + preLimiterR)
+                    for (b in 0 until NUM_AUTO_EQ_BANDS) {
+                        val bandOut = postMeterBandFilters[b].processMonoDetector(monoPreLimiter) * postMeterBandGainComp[b]
+                        val absBand = abs(bandOut)
+                        if (absBand > accumBandPeak[b]) accumBandPeak[b] = absBand
+                        accumBandSumSq[b] += bandOut * bandOut
+                    }
+                    fftRingBuffer[fftWriteIdx] = monoPreLimiter
+                    fftWriteIdx = (fftWriteIdx + 1) and (FFT_SIZE - 1)
+                    val monoPost = 0.5 * (sampleL + sampleR)
+                    if ((accumCount and 7) == 0) {
+                        liveScopeRing[scopeWriteIdx] = monoPost.toFloat()
+                        scopeWriteIdx = (scopeWriteIdx + 1) and (SCOPE_SAMPLES - 1)
+                    }
                 }
-
-                // Feed FFT with pre-limiter mono signal so frequency-specific overloads (> 0 dBFS) are visible
-                fftRingBuffer[fftWriteIdx] = monoPreLimiter
-                fftWriteIdx = (fftWriteIdx + 1) and (FFT_SIZE - 1)
-
-                val monoPost = 0.5 * (sampleL + sampleR)
-                if ((accumCount and 7) == 0) {
-                    liveScopeRing[scopeWriteIdx] = monoPost.toFloat()
-                    scopeWriteIdx = (scopeWriteIdx + 1) and (SCOPE_SAMPLES - 1)
-                }
-
                 samplesSinceLastMeterEmit++
                 if (samplesSinceLastMeterEmit >= meterEmitIntervalSamples) {
                     samplesSinceLastMeterEmit = 0
-                    computeAndEmitMetering()
+                    computeAndEmitMetering(analyzerActive)
                 }
             }
         }
@@ -795,7 +802,7 @@ class CustomDspAudioProcessor(
         return (softTargetPeak / peakLin).coerceIn(0.01, 1.0)
     }
 
-    private fun computeAndEmitMetering() {
+    private fun computeAndEmitMetering(includeAnalyzer: Boolean) {
         val count = accumCount.coerceAtLeast(1)
         val peakLDb = linearToDbClamped(accumPeakL)
         val peakRDb = linearToDbClamped(accumPeakR)
@@ -807,10 +814,10 @@ class CustomDspAudioProcessor(
             .toFloat()
             .coerceIn(-24.0f, 0.0f)
 
-        // Ballistic Peak-Hold for Left and Right (~1.45s hold at 45 fps, then 0.45 dB/frame decay)
+        // Ballistic Peak-Hold for Left and Right (~1.45s at 20 fps, then 0.45 dB/frame decay)
         if (preLimPeakLDb >= peakHoldLeftDbState) {
             peakHoldLeftDbState = preLimPeakLDb
-            peakHoldLeftCounter = 65
+            peakHoldLeftCounter = 29
         } else if (peakHoldLeftCounter > 0) {
             peakHoldLeftCounter--
         } else {
@@ -819,7 +826,7 @@ class CustomDspAudioProcessor(
 
         if (preLimPeakRDb >= peakHoldRightDbState) {
             peakHoldRightDbState = preLimPeakRDb
-            peakHoldRightCounter = 65
+            peakHoldRightCounter = 29
         } else if (peakHoldRightCounter > 0) {
             peakHoldRightCounter--
         } else {
@@ -834,22 +841,30 @@ class CustomDspAudioProcessor(
         val targetWaveOut = if (useBufferA) emitWaveA else emitWaveB
         useBufferA = !useBufferA
 
-        for (b in 0 until NUM_AUTO_EQ_BANDS) {
-            val bPeakDb = linearToDbUnclamped(accumBandPeak[b])
-            val bRmsDb = linearToDbUnclamped(sqrt(accumBandSumSq[b] / count))
-            if (bPeakDb >= bandPeakHoldDbState[b]) {
-                bandPeakHoldDbState[b] = bPeakDb
-                bandHoldCountState[b] = 65
-            } else if (bandHoldCountState[b] > 0) {
-                bandHoldCountState[b]--
-            } else {
-                bandPeakHoldDbState[b] = max(bPeakDb, (bandPeakHoldDbState[b] - 0.45f).coerceAtLeast(MIN_DB))
+        if (includeAnalyzer) {
+            for (b in 0 until NUM_AUTO_EQ_BANDS) {
+                val bPeakDb = linearToDbUnclamped(accumBandPeak[b])
+                val bRmsDb = linearToDbUnclamped(sqrt(accumBandSumSq[b] / count))
+                if (bPeakDb >= bandPeakHoldDbState[b]) {
+                    bandPeakHoldDbState[b] = bPeakDb
+                    bandHoldCountState[b] = 29
+                } else if (bandHoldCountState[b] > 0) {
+                    bandHoldCountState[b]--
+                } else {
+                    bandPeakHoldDbState[b] = max(bPeakDb, (bandPeakHoldDbState[b] - 0.45f).coerceAtLeast(MIN_DB))
+                }
+                targetBandPeakOut[b] = bPeakDb
+                targetBandRmsOut[b] = bRmsDb
+                targetBandHoldOut[b] = bandPeakHoldDbState[b]
+                accumBandPeak[b] = 0.0
+                accumBandSumSq[b] = 0.0
             }
-            targetBandPeakOut[b] = bPeakDb
-            targetBandRmsOut[b] = bRmsDb
-            targetBandHoldOut[b] = bandPeakHoldDbState[b]
-            accumBandPeak[b] = 0.0
-            accumBandSumSq[b] = 0.0
+        } else {
+            targetBandPeakOut.fill(MIN_DB)
+            targetBandRmsOut.fill(MIN_DB)
+            targetBandHoldOut.fill(MIN_DB)
+            targetFftOut.fill(MIN_DB)
+            targetWaveOut.fill(0.0f)
         }
 
         accumPeakL = 0.0
@@ -861,71 +876,77 @@ class CustomDspAudioProcessor(
         accumCount = 0
         minLimiterGainInFrame = 1.0
 
-        // Copy windowed time-domain samples into bit-reversed positions for Radix-2 FFT
-        val ringStart = fftWriteIdx
-        for (i in 0 until FFT_SIZE) {
-            val ringIdx = (ringStart + i) and (FFT_SIZE - 1)
-            val windowed = fftRingBuffer[ringIdx] * hannWindow[i]
-            val revIdx = bitReversedIndices[i]
-            fftReal[revIdx] = windowed
-            fftImag[revIdx] = 0.0
-        }
-
-        // In-place Iterative Radix-2 Cooley-Tukey FFT (2048 samples)
-        var size = 2
-        while (size <= FFT_SIZE) {
-            val halfSize = size shr 1
-            val tableStep = FFT_SIZE / size
-            var i = 0
-            while (i < FFT_SIZE) {
-                var k = 0
-                for (j in i until (i + halfSize)) {
-                    val l = j + halfSize
-                    val wx = twiddleCos[k]
-                    val wy = twiddleSin[k]
-                    val tr = wx * fftReal[l] - wy * fftImag[l]
-                    val ti = wx * fftImag[l] + wy * fftReal[l]
-                    fftReal[l] = fftReal[j] - tr
-                    fftImag[l] = fftImag[j] - ti
-                    fftReal[j] += tr
-                    fftImag[j] += ti
-                    k += tableStep
+        var subBassDb = MIN_DB
+        if (includeAnalyzer) {
+            // Copy windowed time-domain samples into bit-reversed positions for Radix-2 FFT
+            val ringStart = fftWriteIdx
+            for (i in 0 until FFT_SIZE) {
+                val ringIdx = (ringStart + i) and (FFT_SIZE - 1)
+                val windowed = fftRingBuffer[ringIdx] * hannWindow[i]
+                val revIdx = bitReversedIndices[i]
+                fftReal[revIdx] = windowed
+                fftImag[revIdx] = 0.0
+            }
+    
+            // In-place Iterative Radix-2 Cooley-Tukey FFT (2048 samples)
+            var size = 2
+            while (size <= FFT_SIZE) {
+                val halfSize = size shr 1
+                val tableStep = FFT_SIZE / size
+                var i = 0
+                while (i < FFT_SIZE) {
+                    var k = 0
+                    for (j in i until (i + halfSize)) {
+                        val l = j + halfSize
+                        val wx = twiddleCos[k]
+                        val wy = twiddleSin[k]
+                        val tr = wx * fftReal[l] - wy * fftImag[l]
+                        val ti = wx * fftImag[l] + wy * fftReal[l]
+                        fftReal[l] = fftReal[j] - tr
+                        fftImag[l] = fftImag[j] - ti
+                        fftReal[j] += tr
+                        fftImag[j] += ti
+                        k += tableStep
+                    }
+                    i += size
                 }
-                i += size
+                size = size shl 1
             }
-            size = size shl 1
-        }
-
-        // Coherent gain compensation for Hann window (2.0 * 2.0 / FFT_SIZE = 4.0 / FFT_SIZE)
-        val normFactor = 4.0 / FFT_SIZE
-        var subBassSum = 0.0
-        var subBassCount = 0
-
-        for (band in 0 until NUM_LOG_BANDS) {
-            val b0 = logBandStartBin[band]
-            val b1 = logBandEndBin[band]
-            var maxMag = 0.0
-            for (bin in b0..b1) {
-                val re = fftReal[bin]
-                val im = fftImag[bin]
-                val mag = sqrt(re * re + im * im) * normFactor
-                if (mag > maxMag) maxMag = mag
+    
+            // Coherent gain compensation for Hann window (2.0 * 2.0 / FFT_SIZE = 4.0 / FFT_SIZE)
+            val normFactor = 4.0 / FFT_SIZE
+            var subBassSum = 0.0
+            var subBassCount = 0
+    
+            for (band in 0 until NUM_LOG_BANDS) {
+                val b0 = logBandStartBin[band]
+                val b1 = logBandEndBin[band]
+                var maxMag = 0.0
+                for (bin in b0..b1) {
+                    val re = fftReal[bin]
+                    val im = fftImag[bin]
+                    val mag = sqrt(re * re + im * im) * normFactor
+                    if (mag > maxMag) maxMag = mag
+                }
+                // True calibrated dBFS reading up to +6.0 dBFS so frequency-specific overloads (> 0 dBFS) are visible
+                val rawDb = linearToDbUnclamped(maxMag).coerceIn(MIN_DB, 6.0f)
+                val prev = smoothedFftDb[band]
+                val smoothed = if (rawDb > prev) {
+                    prev + (rawDb - prev) * 0.65f
+                } else {
+                    prev + (rawDb - prev) * 0.24f
+                }
+                smoothedFftDb[band] = smoothed
+                targetFftOut[band] = smoothed
+    
+                if (band < 10) {
+                    subBassSum += smoothed
+                    subBassCount++
+                }
             }
-            // True calibrated dBFS reading up to +6.0 dBFS so frequency-specific overloads (> 0 dBFS) are visible
-            val rawDb = linearToDbUnclamped(maxMag).coerceIn(MIN_DB, 6.0f)
-            val prev = smoothedFftDb[band]
-            val smoothed = if (rawDb > prev) {
-                prev + (rawDb - prev) * 0.65f
-            } else {
-                prev + (rawDb - prev) * 0.24f
-            }
-            smoothedFftDb[band] = smoothed
-            targetFftOut[band] = smoothed
-
-            if (band < 10) {
-                subBassSum += smoothed
-                subBassCount++
-            }
+    
+    
+            subBassDb = if (subBassCount > 0) (subBassSum / subBassCount).toFloat() else MIN_DB
         }
 
         for (i in 0 until NUM_AUTO_EQ_BANDS) {
@@ -936,8 +957,6 @@ class CustomDspAudioProcessor(
         for (i in 0 until SCOPE_SAMPLES) {
             targetWaveOut[i] = liveScopeRing[(scStart + i) and (SCOPE_SAMPLES - 1)]
         }
-
-        val subBassDb = if (subBassCount > 0) (subBassSum / subBassCount).toFloat() else MIN_DB
 
         _meteringFlow.tryEmit(
             MeteringData(
@@ -952,6 +971,8 @@ class CustomDspAudioProcessor(
                 currentAgcGainDb = currentAgcGainDb.toFloat(),
                 isAgcFrozen = isAgcFrozenState,
                 limiterGainReductionDb = limiterGrDb,
+                preLimiterClipLeft = preLimPeakLDb >= 0.0f,
+                preLimiterClipRight = preLimPeakRDb >= 0.0f,
                 dynamicEqGainsDb = targetDynOut,
                 bandPeakDb = targetBandPeakOut,
                 bandRmsDb = targetBandRmsOut,
@@ -963,15 +984,11 @@ class CustomDspAudioProcessor(
         )
     }
 
-    private inline fun linearToDbClamped(linear: Double): Float {
-        if (linear <= 0.001) return MIN_DB
-        return (20.0 * log10(linear)).toFloat().coerceIn(MIN_DB, 0.0f)
-    }
+    private inline fun linearToDbClamped(linear: Double): Float =
+        DspMath.linearAmplitudeToDbfs(linear, minDb = MIN_DB, maxDb = 0.0f)
 
-    private inline fun linearToDbUnclamped(linear: Double): Float {
-        if (linear <= 0.001) return MIN_DB
-        return (20.0 * log10(linear)).toFloat().coerceIn(MIN_DB, 12.0f)
-    }
+    private inline fun linearToDbUnclamped(linear: Double): Float =
+        DspMath.linearAmplitudeToDbfs(linear, minDb = MIN_DB, maxDb = 12.0f)
 
     private fun countInputFrames(bytes: Int, encoding: Int, channels: Int): Int {
         val bytesPerSample = when (encoding) {
@@ -1013,7 +1030,8 @@ class CustomDspAudioProcessor(
         limiterEnvelopeGain = 1.0
         limiterHoldCounter = 0
         minLimiterGainInFrame = 1.0
-        agcFastFullRangeMeanSquare = 1e-4
+        agcSidechainMeanSquare = 1e-4
+        agcWarmupSamples = 0
         agcFastPeakEnv = 0.0
         dcBlockerFilter.resetState()
         for (i in 0 until NUM_AUTO_EQ_BANDS) {

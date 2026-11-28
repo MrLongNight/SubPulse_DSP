@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -77,6 +78,8 @@ class DspPreferencesRepository(private val context: Context) {
 
         // --- Saved Track Positions & Library URIs ---
         private val KEY_SAVED_TRACKS_META = stringPreferencesKey("saved_tracks_meta_v1")
+        private val KEY_HIDDEN_TRACK_IDS = stringPreferencesKey("hidden_track_ids_v1")
+        private val KEY_AUDIO_DEFAULTS_VERSION = intPreferencesKey("audio_defaults_version")
         private fun trackPositionKey(trackKey: String) = longPreferencesKey("pos_${trackKey.hashCode()}")
 
         val AUTO_EQ_PRESETS = listOf(
@@ -178,21 +181,21 @@ class DspPreferencesRepository(private val context: Context) {
             DynamicsState.PRESET_SET_AND_FORGET -> DynamicsState(
                 enabled = true,
                 presetName = DynamicsState.PRESET_SET_AND_FORGET,
-                preGainDb = 3.5f,
+                preGainDb = 0.0f,
                 agcEnabled = true,
-                targetLoudnessDb = -13.5f,
-                maxBoostDb = 8.0f,
-                maxCutDb = -8.0f,
-                rmsWindowSeconds = 2.0f,
-                attackTimeMs = 220.0f,
-                releaseTimeMs = 2500.0f,
-                freezeThresholdDb = -36.0f,
-                sidechainHpFreqHz = 90.0f,
+                targetLoudnessDb = -14.5f,
+                maxBoostDb = 6.0f,
+                maxCutDb = -12.0f,
+                rmsWindowSeconds = 8.0f,
+                attackTimeMs = 1200.0f,
+                releaseTimeMs = 5500.0f,
+                freezeThresholdDb = -48.0f,
+                sidechainHpFreqHz = 38.0f,
                 limiterEnabled = true,
-                ceilingDb = -0.20f,
-                softKneeWidthDb = 2.0f,
-                limiterLookaheadMs = 2.5f,
-                limiterReleaseMs = 120.0f
+                ceilingDb = -1.0f,
+                softKneeWidthDb = 1.0f,
+                limiterLookaheadMs = 4.0f,
+                limiterReleaseMs = 180.0f
             )
             DynamicsState.PRESET_MAX_HARDWARE_BOOST -> DynamicsState(
                 enabled = true,
@@ -329,7 +332,7 @@ class DspPreferencesRepository(private val context: Context) {
     val workspaceFlow: Flow<UiWorkspaceState> = context.dspDataStore.data.map { prefs ->
         val profile = prefs[KEY_UI_PROFILE]?.let {
             runCatching { UiWorkspaceProfile.valueOf(it) }.getOrNull()
-        } ?: UiWorkspaceProfile.BALANCED_CLUB
+        } ?: UiWorkspaceProfile.SUPER_MINIMAL
         val modules = deserializeModules(prefs[KEY_UI_MODULES_SERIALIZED], profile)
         val accent = prefs[KEY_UI_ACCENT_THEME]?.let {
             runCatching { StudioAccentTheme.valueOf(it) }.getOrNull()
@@ -405,6 +408,56 @@ class DspPreferencesRepository(private val context: Context) {
             prefs[KEY_DYN_LOOKAHEAD] = state.limiterLookaheadMs
             prefs[KEY_DYN_LIMITER_RELEASE] = state.limiterReleaseMs
         }
+    }
+
+    suspend fun migrateAudioDefaultsIfRequired() {
+        context.dspDataStore.edit { prefs ->
+            if ((prefs[KEY_AUDIO_DEFAULTS_VERSION] ?: 0) < 1) {
+                val autoPreset = prefs[KEY_AUTO_EQ_PRESET]
+                if (autoPreset == null || autoPreset == AutoEqState.PRESET_CLUB_REFERENCE) {
+                    prefs[KEY_AUTO_EQ_ENABLED] = false
+                }
+                val staticPreset = prefs[KEY_STATIC_EQ_PRESET]
+                if (staticPreset == null || staticPreset == StaticEqState.PRESET_JBL_TUNE_210) {
+                    prefs[KEY_STATIC_EQ_ENABLED] = false
+                    prefs[KEY_STATIC_EQ_PRESET] = StaticEqState.PRESET_FLAT
+                    for (i in 0 until 5) prefs[staticGainKey(i)] = 0.0f
+                }
+                val dynamicsPreset = prefs[KEY_DYN_PRESET]
+                if (dynamicsPreset == null || dynamicsPreset == DynamicsState.PRESET_SET_AND_FORGET) {
+                    val defaults = DynamicsState()
+                    prefs[KEY_DYN_ENABLED] = defaults.enabled
+                    prefs[KEY_DYN_PRE_GAIN] = defaults.preGainDb
+                    prefs[KEY_DYN_AGC_ENABLED] = defaults.agcEnabled
+                    prefs[KEY_DYN_TARGET_LOUDNESS] = defaults.targetLoudnessDb
+                    prefs[KEY_DYN_MAX_BOOST] = defaults.maxBoostDb
+                    prefs[KEY_DYN_MAX_CUT] = defaults.maxCutDb
+                    prefs[KEY_DYN_RMS_WINDOW] = defaults.rmsWindowSeconds
+                    prefs[KEY_DYN_ATTACK] = defaults.attackTimeMs
+                    prefs[KEY_DYN_RELEASE] = defaults.releaseTimeMs
+                    prefs[KEY_DYN_FREEZE_THRESH] = defaults.freezeThresholdDb
+                    prefs[KEY_DYN_SC_HP_FREQ] = defaults.sidechainHpFreqHz
+                    prefs[KEY_DYN_LIMITER_ENABLED] = defaults.limiterEnabled
+                    prefs[KEY_DYN_CEILING] = defaults.ceilingDb
+                    prefs[KEY_DYN_SOFT_KNEE] = defaults.softKneeWidthDb
+                    prefs[KEY_DYN_LOOKAHEAD] = defaults.limiterLookaheadMs
+                    prefs[KEY_DYN_LIMITER_RELEASE] = defaults.limiterReleaseMs
+                }
+                prefs[KEY_AUDIO_DEFAULTS_VERSION] = 1
+            }
+        }
+    }
+
+    suspend fun saveHiddenTrackIds(trackIds: Set<String>) {
+        context.dspDataStore.edit { prefs ->
+            prefs[KEY_HIDDEN_TRACK_IDS] = trackIds.joinToString("\n")
+        }
+    }
+
+    suspend fun getHiddenTrackIds(): Set<String> {
+        val prefs = context.dspDataStore.data.first()
+        return prefs[KEY_HIDDEN_TRACK_IDS]?.lineSequence()
+            ?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
     }
 
     suspend fun saveTrackPosition(uriString: String, positionMs: Long) {

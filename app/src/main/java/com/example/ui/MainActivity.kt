@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -70,7 +72,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -80,6 +84,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.diagnostics.DeveloperDiagnostics
 import com.example.dsp.StudioAccentTheme
 import com.example.dsp.UiModuleConfig
 import com.example.dsp.UiModuleId
@@ -111,6 +116,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        DeveloperDiagnostics.installCrashHandler()
 
         setContent {
             MyApplicationTheme {
@@ -159,9 +165,9 @@ fun SubPulseDspStudioScreen(
     val autoEqState by viewModel.autoEqState.collectAsStateWithLifecycle()
     val staticEqState by viewModel.staticEqState.collectAsStateWithLifecycle()
     val workspaceState by viewModel.workspaceState.collectAsStateWithLifecycle()
-    val isLayoutEditMode by viewModel.isLayoutEditMode.collectAsStateWithLifecycle()
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val hiddenTrackIds by viewModel.hiddenTrackIds.collectAsStateWithLifecycle()
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val currentPositionMs by viewModel.currentPositionMs.collectAsStateWithLifecycle()
@@ -191,20 +197,40 @@ fun SubPulseDspStudioScreen(
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
+        viewModel.recordAudioPermission(granted)
+        if (granted) viewModel.scanDeviceMediaStoreAudio()
+    }
+
+    val diagnosticLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) viewModel.exportDiagnosticLog(uri)
+    }
+
+    val context = LocalContext.current
+    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    LaunchedEffect(Unit) {
+        val hasAudioPermission = ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+        if (hasAudioPermission) {
+            viewModel.recordAudioPermission(true)
             viewModel.scanDeviceMediaStoreAudio()
+        } else {
+            audioPermissionLauncher.launch(audioPermission)
         }
     }
 
     val triggerPickFiles = { filePickerLauncher.launch(arrayOf("audio/*")) }
     val triggerPickFolder = { folderPickerLauncher.launch(null) }
     val triggerScanMedia = {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_AUDIO
+        if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.scanDeviceMediaStoreAudio()
         } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+            audioPermissionLauncher.launch(audioPermission)
         }
-        audioPermissionLauncher.launch(permission)
     }
 
     if (isSettingsOpen) {
@@ -219,7 +245,8 @@ fun SubPulseDspStudioScreen(
             onUpdatePreferences = { theme, expand, resume, footer ->
                 viewModel.updateWorkspacePreferences(theme, expand, resume, footer)
             },
-            onResetDefaults = { viewModel.resetWorkspaceAndDspDefaults() }
+            onResetDefaults = { viewModel.resetWorkspaceAndDspDefaults() },
+            onExportLogs = { diagnosticLogLauncher.launch("SubPulse-DSP-diagnostics.txt") }
         )
     }
 
@@ -245,21 +272,12 @@ fun SubPulseDspStudioScreen(
         ) {
             StudioTopHeaderBar(
                 activeProfile = workspaceState.profile,
-                isLayoutEditMode = isLayoutEditMode,
+                isLayoutEditMode = false,
                 primaryAccent = primaryAccent,
                 onSelectProfile = { viewModel.applyWorkspaceProfile(it) },
                 onToggleEditMode = { viewModel.toggleLayoutEditMode() },
                 onOpenSettings = { viewModel.setSettingsOpen(true) }
             )
-
-            AnimatedVisibility(visible = isLayoutEditMode) {
-                LiveEditModeToolbar(
-                    allModules = workspaceState.modules,
-                    primaryAccent = primaryAccent,
-                    onRestoreModule = { viewModel.setModuleVisibility(it, true) },
-                    onSelectProfile = { viewModel.applyWorkspaceProfile(it) }
-                )
-            }
 
             val visibleModules = remember(workspaceState.modules) {
                 workspaceState.modules.filter { it.visible }
@@ -281,7 +299,7 @@ fun SubPulseDspStudioScreen(
 
                     EditableWorkspaceModuleWrapper(
                         moduleConfig = moduleConfig,
-                        isEditMode = isLayoutEditMode,
+                        isEditMode = false,
                         canMoveUp = globalIndex > 0,
                         canMoveDown = globalIndex in 0 until workspaceState.modules.lastIndex,
                         primaryAccent = primaryAccent,
@@ -345,6 +363,8 @@ fun SubPulseDspStudioScreen(
                                 meteringFlow = viewModel.meteringState,
                                 tracks = tracks,
                                 currentTrack = currentTrack,
+                                hiddenTrackIds = hiddenTrackIds,
+                                onToggleTrackVisibility = { viewModel.toggleTrackVisibility(it) },
                                 isPlaying = isPlaying,
                                 displaySize = moduleConfig.size,
                                 alwaysExpandExpert = workspaceState.alwaysExpandExpertSliders,
@@ -390,7 +410,9 @@ fun SubPulseDspStudioScreen(
                                 onPickFilesClick = triggerPickFiles,
                                 onPickFolderClick = triggerPickFolder,
                                 onScanMediaStoreClick = triggerScanMedia,
-                                onPlayTrack = { viewModel.playTrack(it) }
+                                onPlayTrack = { viewModel.playTrack(it) },
+                                hiddenTrackIds = hiddenTrackIds,
+                                onToggleTrackVisibility = { viewModel.toggleTrackVisibility(it) }
                             )
 
                             UiModuleId.TRACK_LIBRARY -> StandaloneLibraryModule(
@@ -402,7 +424,9 @@ fun SubPulseDspStudioScreen(
                                 onPickFilesClick = triggerPickFiles,
                                 onPickFolderClick = triggerPickFolder,
                                 onScanMediaStoreClick = triggerScanMedia,
-                                onPlayTrack = { viewModel.playTrack(it) }
+                                onPlayTrack = { viewModel.playTrack(it) },
+                                hiddenTrackIds = hiddenTrackIds,
+                                onToggleTrackVisibility = { viewModel.toggleTrackVisibility(it) }
                             )
                         }
                     }
@@ -422,122 +446,37 @@ private fun StudioTopHeaderBar(
     onOpenSettings: () -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f)
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(StudioPurple.copy(alpha = 0.18f))
-                    .border(1.dp, StudioPurple.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
+                    .background(primaryAccent.copy(alpha = 0.14f))
+                    .border(1.dp, primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Filled.GraphicEq,
-                    contentDescription = null,
-                    tint = StudioPurple,
-                    modifier = Modifier.size(20.dp)
-                )
+                Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = primaryAccent, modifier = Modifier.size(20.dp))
             }
-
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = "SUBPULSE DSP",
-                    color = StudioTextPrimary,
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
+                    text = "SUBPULSE DSP", color = StudioTextPrimary,
+                    fontFamily = SpaceGroteskFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp
                 )
-                val nextProfile = when (activeProfile) {
-                    UiWorkspaceProfile.SUPER_MINIMAL -> UiWorkspaceProfile.BALANCED_CLUB
-                    UiWorkspaceProfile.BALANCED_CLUB -> UiWorkspaceProfile.HIFI_NERD
-                    UiWorkspaceProfile.HIFI_NERD -> UiWorkspaceProfile.SUPER_MINIMAL
-                    UiWorkspaceProfile.CUSTOM -> UiWorkspaceProfile.BALANCED_CLUB
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(StudioSurfaceElevated)
-                        .border(1.dp, StudioBorderSubtle, RoundedCornerShape(6.dp))
-                        .clickable { onSelectProfile(nextProfile) }
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                        .testTag("btn_cycle_workspace_profile")
-                ) {
-                    Text(
-                        text = "MODE: ${activeProfile.displayName.uppercase()}",
-                        color = StudioPurple,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Text(
+                    text = "AUTOMATIC DJ SET LEVEL MATCHING", color = StudioTextMuted,
+                    fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp
+                )
             }
         }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                .background(StudioCardAnthracite).border(1.dp, StudioBorderSubtle, RoundedCornerShape(10.dp))
+                .testTag("btn_open_settings")
         ) {
-            Box(
-                modifier = Modifier
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isLayoutEditMode) StudioPurple else StudioCardAnthracite)
-                    .border(
-                        1.dp,
-                        if (isLayoutEditMode) StudioPurple else StudioBorderSubtle,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .clickable { onToggleEditMode() }
-                    .padding(horizontal = 10.dp)
-                    .testTag("btn_toggle_edit_layout"),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isLayoutEditMode) Icons.Filled.Check else Icons.Filled.DashboardCustomize,
-                        contentDescription = "Customize Layout",
-                        tint = if (isLayoutEditMode) StudioOledBlack else StudioPurple,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (isLayoutEditMode) "DONE" else "LAYOUT",
-                        color = if (isLayoutEditMode) StudioOledBlack else StudioTextPrimary,
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(StudioCardAnthracite)
-                    .border(1.dp, StudioBorderSubtle, RoundedCornerShape(10.dp))
-                    .testTag("btn_open_settings")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Open Settings Menu",
-                    tint = StudioTextPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            Icon(Icons.Filled.Settings, contentDescription = "Open Settings", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -939,36 +878,9 @@ private fun DjTransportModule(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onPreviousTrack,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("btn_prev_track")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SkipPrevious,
-                        contentDescription = "Previous Track",
-                        tint = StudioTextSecondary
-                    )
-                }
-
-                DjJumpButton(
-                    label = "-1m",
-                    primaryAccent = primaryAccent,
-                    onClick = { onSeekRelative(-60_000L) },
-                    testTag = "btn_jump_back_1m"
-                )
-
-                DjJumpButton(
-                    label = "-15s",
-                    primaryAccent = primaryAccent,
-                    onClick = { onSeekRelative(-15_000L) },
-                    testTag = "btn_jump_back_15s"
-                )
-
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -985,35 +897,14 @@ private fun DjTransportModule(
                         modifier = Modifier.size(28.dp)
                     )
                 }
-
-                DjJumpButton(
-                    label = "+15s",
-                    primaryAccent = primaryAccent,
-                    onClick = { onSeekRelative(15_000L) },
-                    testTag = "btn_jump_fwd_15s"
-                )
-
-                DjJumpButton(
-                    label = "+1m",
-                    primaryAccent = primaryAccent,
-                    onClick = { onSeekRelative(60_000L) },
-                    testTag = "btn_jump_fwd_1m"
-                )
-
-                IconButton(
-                    onClick = onNextTrack,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("btn_next_track")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SkipNext,
-                        contentDescription = "Next Track",
-                        tint = StudioTextSecondary
-                    )
-                }
             }
+
         }
+    }
+}
+
+@Composable
+private fun DjJumpButton(        }
     }
 }
 

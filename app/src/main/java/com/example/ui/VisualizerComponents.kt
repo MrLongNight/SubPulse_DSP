@@ -59,6 +59,7 @@ import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.StudioBorderSubtle
 import com.example.ui.theme.StudioCardAnthracite
 import com.example.ui.theme.StudioCyan
+import com.example.ui.theme.StudioAmber
 import com.example.ui.theme.StudioCyanBright
 import com.example.ui.theme.StudioGreenMeter
 import com.example.ui.theme.StudioOledBlack
@@ -74,10 +75,10 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-private const val METER_MIN_DB = -48.0f
+private const val METER_MIN_DB = -60.0f
 private const val METER_MAX_DB = 6.0f
-private const val METER_SPAN_DB = METER_MAX_DB - METER_MIN_DB // 54.0 dB total (-48 .. +6 dBFS)
-private const val ZERO_DB_NORM = (0.0f - METER_MIN_DB) / METER_SPAN_DB // 48 / 54 = 0.8888889f
+private const val METER_SPAN_DB = METER_MAX_DB - METER_MIN_DB // 66.0 dB total (-60 .. +6 dBFS)
+private const val ZERO_DB_NORM = (0.0f - METER_MIN_DB) / METER_SPAN_DB // 60 / 66 = 0.9090909f
 
 private val BAND_SHORT_NAMES = arrayOf("32Hz SUB", "75Hz KICK", "250Hz LOW", "1.2k MID", "10k HIGH")
 
@@ -96,7 +97,7 @@ private fun buildOverloadDiagnosisText(metering: MeteringData): Pair<Boolean, St
     val overloadedBands = mutableListOf<String>()
     for (b in 0 until min(5, metering.bandPeakHoldDb.size)) {
         val bandHold = max(metering.bandPeakDb.getOrElse(b) { -60f }, metering.bandPeakHoldDb.getOrElse(b) { -60f })
-        if (bandHold > 0.0f) {
+        if (bandHold >= 0.0f) {
             overloadedBands.add(
                 String.format(Locale.US, "%s (%+.1fdB)", BAND_SHORT_NAMES[b], bandHold)
             )
@@ -112,15 +113,15 @@ private fun buildOverloadDiagnosisText(metering: MeteringData): Pair<Boolean, St
             "ALL-BAND OVERDRIVE (%+.1f dBFS)",
             maxPrePeak
         )
-        overloadedBands.isNotEmpty() -> true to "OVER >0dB: ${overloadedBands.joinToString(" · ")}"
-        maxPrePeak > 0.0f -> true to String.format(
+        overloadedBands.isNotEmpty() -> true to "BAND CLIP: ${overloadedBands.joinToString(" · ")}"
+        maxPrePeak >= 0.0f -> true to String.format(
             Locale.US,
-            "PRE-LIM DRIVE %+.1f dBFS (BANDS < 0dB)",
+            "CLIP / PRE-LIMITER %+.2f dBFS",
             maxPrePeak
         )
         else -> false to String.format(
             Locale.US,
-            "HEADROOM OK (PEAK %5.1f dBFS)",
+            "HEADROOM OK (PEAK %6.2f dBFS)",
             maxPrePeak
         )
     }
@@ -208,7 +209,7 @@ private fun CompactMeterRibbon(
                         .height(10.dp)
                 )
                 Text(
-                    text = String.format(Locale.US, "%+5.1fdB", maxPrePeak),
+                    text = String.format(Locale.US, "%+6.2f dBFS", maxPrePeak),
                     color = if (maxPrePeak > 0.0f) StudioPurpleBright else StudioTextPrimary,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 10.sp,
@@ -628,7 +629,7 @@ private fun ClassicStereoChannelRow(
     primaryAccent: Color,
     barHeightDp: Int = 11
 ) {
-    val isChannelOver = preLimiterPeakDb > 0.0f || peakHoldDb > 0.0f
+    val isChannelOver = preLimiterPeakDb >= 0.0f || peakHoldDb >= 0.0f
     val displayPeak = max(outPeakDb, preLimiterPeakDb)
 
     Row(
@@ -662,8 +663,8 @@ private fun ClassicStereoChannelRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = String.format(Locale.US, "%+5.1f | RMS %4.1f", displayPeak, rmsDb),
-                color = if (isChannelOver) StudioPurpleBright else StudioTextSecondary,
+                text = String.format(Locale.US, "%+6.2f | RMS %6.2f", displayPeak, rmsDb),
+                color = if (isChannelOver) Color(0xFFFF3B30) else StudioTextSecondary,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 9.sp,
                 fontWeight = if (isChannelOver) FontWeight.Bold else FontWeight.Medium,
@@ -673,12 +674,12 @@ private fun ClassicStereoChannelRow(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(3.dp))
-                    .background(if (isChannelOver) StudioPurpleBright else StudioSurfaceElevated)
+                    .background(if (isChannelOver) Color(0xFFFF3B30) else StudioSurfaceElevated)
                     .padding(horizontal = 4.dp, vertical = 1.dp)
             ) {
                 Text(
-                    text = if (isChannelOver) "OVER" else "OK",
-                    color = if (isChannelOver) StudioOledBlack else StudioTextMuted,
+                    text = if (isChannelOver) "CLIP" else "OK",
+                    color = if (isChannelOver) Color.White else StudioTextMuted,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold
@@ -727,13 +728,25 @@ private fun CalibratedHorizontalLevelBar(
             )
         }
 
-        // 1. True RMS fill (Green -> Primary Cyan)
+        // Traffic-light reference zones: green < -12 dBFS, amber -12..-3, red -3..0.
+        val minus12X = w * dbToMeterFraction(-12f)
+        val minus3X = w * dbToMeterFraction(-3f)
+        drawRect(StudioGreenMeter.copy(alpha = 0.08f), Offset(0f, 0f), Size(minus12X, h))
+        drawRect(StudioAmber.copy(alpha = 0.10f), Offset(minus12X, 0f), Size((minus3X - minus12X).coerceAtLeast(0f), h))
+        drawRect(Color(0xFFFF3B30).copy(alpha = 0.10f), Offset(minus3X, 0f), Size((zeroDbX - minus3X).coerceAtLeast(0f), h))
+
+        // 1. RMS fill uses the same fixed dBFS colour boundaries.
         val rmsFrac = dbToMeterFraction(rmsDb)
         val rmsWidth = (w * rmsFrac).coerceAtMost(zeroDbX)
         if (rmsWidth > 1f) {
             drawRect(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(StudioGreenMeter.copy(alpha = 0.85f), primaryAccent.copy(alpha = 0.90f)),
+                    colorStops = arrayOf(
+                        0.0f to StudioGreenMeter.copy(alpha = 0.9f),
+                        (dbToMeterFraction(-12f) / ZERO_DB_NORM).coerceIn(0f, 1f) to StudioGreenMeter,
+                        (dbToMeterFraction(-3f) / ZERO_DB_NORM).coerceIn(0f, 1f) to StudioAmber,
+                        1.0f to Color(0xFFFF3B30)
+                    ),
                     startX = 0f,
                     endX = zeroDbX.coerceAtLeast(1f)
                 ),
@@ -754,7 +767,7 @@ private fun CalibratedHorizontalLevelBar(
         }
 
         // 3. Pre-Limiter Overdrive Zone (0.0 dBFS to +6.0 dBFS)
-        if (preLimiterPeakDb > 0.0f) {
+        if (preLimiterPeakDb >= 0.0f) {
             val overFrac = dbToMeterFraction(preLimiterPeakDb)
             val overX = (w * overFrac).safeCoerceIn(zeroDbX, w)
             drawRect(
@@ -775,7 +788,7 @@ private fun CalibratedHorizontalLevelBar(
         // 5. Peak-Hold Needle (1.45s hold)
         if (peakHoldDb > -58.0f) {
             val holdX = (w * dbToMeterFraction(peakHoldDb)).safeCoerceIn(2f, w - 2f)
-            val holdColor = if (peakHoldDb > 0.0f) StudioPurpleBright else StudioTextPrimary
+            val holdColor = if (peakHoldDb >= 0.0f) Color(0xFFFF3B30) else StudioTextPrimary
             drawLine(
                 color = holdColor,
                 start = Offset(holdX, 0f),
@@ -798,7 +811,7 @@ private fun ClassicMeterDbfsRuler(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val ticks = listOf("-48", "-36", "-24", "-18", "-12", "-6", "-3", "0dB", "+6")
+        val ticks = listOf("-60", "-48", "-36", "-24", "-18", "-12", "-6", "-3", "0dB", "+6")
         ticks.forEach { label ->
             val isZero = label == "0dB"
             val isPlus = label.startsWith("+")
@@ -873,7 +886,7 @@ private fun FiveBandOverloadStrip(
                 val rmsDb = metering.bandRmsDb.getOrElse(b) { -60f }
                 val holdDb = metering.bandPeakHoldDb.getOrElse(b) { -60f }
                 val maxBandDb = max(peakDb, holdDb)
-                val isBandOver = maxBandDb > 0.0f
+                val isBandOver = maxBandDb >= 0.0f
 
                 Column(
                     modifier = Modifier
@@ -938,7 +951,7 @@ private fun FiveBandOverloadStrip(
                                 size = Size(peakW - rmsW, h)
                             )
                         }
-                        if (maxBandDb > 0.0f) {
+                        if (maxBandDb >= 0.0f) {
                             val overW = (w * dbToMeterFraction(maxBandDb)).safeCoerceIn(zeroX, w)
                             drawRect(
                                 color = StudioPurpleBright,
@@ -957,7 +970,7 @@ private fun FiveBandOverloadStrip(
                         if (holdDb > -58f) {
                             val hx = (w * dbToMeterFraction(holdDb)).safeCoerceIn(1f, w - 1f)
                             drawLine(
-                                color = if (holdDb > 0f) StudioPurpleBright else StudioTextPrimary,
+                                color = if (holdDb >= 0f) StudioPurpleBright else StudioTextPrimary,
                                 start = Offset(hx, 0f),
                                 end = Offset(hx, h),
                                 strokeWidth = 1.8f
@@ -971,7 +984,7 @@ private fun FiveBandOverloadStrip(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (maxBandDb <= -58f) "-INF" else String.format(Locale.US, "%+.1fdB", maxBandDb),
+                            text = if (maxBandDb <= -58f) "-INF" else String.format(Locale.US, "%+.2f dBFS", maxBandDb),
                             color = if (isBandOver) StudioPurpleBright else StudioTextSecondary,
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = if (isBandOver) FontWeight.Bold else FontWeight.Medium,

@@ -1,5 +1,7 @@
 package com.example.dsp
 
+import kotlin.math.log10
+import kotlin.math.min
 import kotlin.math.pow
 
 enum class VisualizerMode(val displayName: String) {
@@ -60,8 +62,8 @@ data class UiModuleConfig(
 )
 
 data class UiWorkspaceState(
-    val profile: UiWorkspaceProfile = UiWorkspaceProfile.BALANCED_CLUB,
-    val modules: List<UiModuleConfig> = presetModulesFor(UiWorkspaceProfile.BALANCED_CLUB),
+    val profile: UiWorkspaceProfile = UiWorkspaceProfile.SUPER_MINIMAL,
+    val modules: List<UiModuleConfig> = presetModulesFor(UiWorkspaceProfile.SUPER_MINIMAL),
     val accentTheme: StudioAccentTheme = StudioAccentTheme.CYBER_CYAN,
     val alwaysExpandExpertSliders: Boolean = false,
     val autoResumeDjSets: Boolean = true,
@@ -71,11 +73,11 @@ data class UiWorkspaceState(
         fun presetModulesFor(profile: UiWorkspaceProfile): List<UiModuleConfig> = when (profile) {
             UiWorkspaceProfile.SUPER_MINIMAL -> listOf(
                 UiModuleConfig(UiModuleId.TRANSPORT_PLAYER, visible = true, size = UiModuleSize.STANDARD),
-                UiModuleConfig(UiModuleId.VISUALIZER, visible = true, size = UiModuleSize.COMPACT),
-                UiModuleConfig(UiModuleId.QUICK_DSP_STRIP, visible = true, size = UiModuleSize.COMPACT),
-                UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = true, size = UiModuleSize.COMPACT),
-                UiModuleConfig(UiModuleId.PRECISION_METER, visible = false, size = UiModuleSize.COMPACT),
-                UiModuleConfig(UiModuleId.DSP_RACK, visible = false, size = UiModuleSize.COMPACT)
+                UiModuleConfig(UiModuleId.PRECISION_METER, visible = true, size = UiModuleSize.STANDARD),
+                UiModuleConfig(UiModuleId.DSP_RACK, visible = true, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = true, size = UiModuleSize.EXPANDED),
+                UiModuleConfig(UiModuleId.VISUALIZER, visible = false, size = UiModuleSize.COMPACT),
+                UiModuleConfig(UiModuleId.QUICK_DSP_STRIP, visible = false, size = UiModuleSize.COMPACT)
             )
 
             UiWorkspaceProfile.BALANCED_CLUB -> listOf(
@@ -102,7 +104,7 @@ data class UiWorkspaceState(
 }
 
 data class AutoEqState(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val presetName: String = PRESET_CLUB_REFERENCE,
     val targetBandOffsetsDb: List<Float> = listOf(2.0f, 1.5f, -2.0f, 0.0f, -1.0f),
     val maxDynamicBoostDb: Float = 3.0f,
@@ -134,9 +136,9 @@ data class ParametricBand(
 )
 
 data class StaticEqState(
-    val enabled: Boolean = true,
-    val presetName: String = PRESET_JBL_TUNE_210,
-    val bands: List<ParametricBand> = defaultJblBands()
+    val enabled: Boolean = false,
+    val presetName: String = PRESET_FLAT,
+    val bands: List<ParametricBand> = defaultFlatBands()
 ) {
     companion object {
         const val PRESET_FLAT = "Flat / Bypass"
@@ -144,6 +146,8 @@ data class StaticEqState(
         const val PRESET_ANALOG_DUB = "Analog Dub Warmth"
         const val PRESET_PUNCHY_TECHNO = "Punchy Techno"
         const val PRESET_CUSTOM = "Custom"
+
+        fun defaultFlatBands(): List<ParametricBand> = defaultJblBands().map { it.copy(gainDb = 0.0f) }
 
         fun defaultJblBands(): List<ParametricBand> = listOf(
             ParametricBand(
@@ -203,21 +207,21 @@ data class StaticEqState(
 data class DynamicsState(
     val enabled: Boolean = true,
     val presetName: String = PRESET_SET_AND_FORGET,
-    val preGainDb: Float = 3.5f,
+    val preGainDb: Float = 0.0f,
     val agcEnabled: Boolean = true,
-    val targetLoudnessDb: Float = -13.5f,
-    val maxBoostDb: Float = 8.0f,
-    val maxCutDb: Float = -8.0f,
-    val rmsWindowSeconds: Float = 2.0f,
-    val attackTimeMs: Float = 220.0f,
-    val releaseTimeMs: Float = 2500.0f,
-    val freezeThresholdDb: Float = -36.0f,
-    val sidechainHpFreqHz: Float = 90.0f,
+    val targetLoudnessDb: Float = -14.5f,
+    val maxBoostDb: Float = 6.0f,
+    val maxCutDb: Float = -12.0f,
+    val rmsWindowSeconds: Float = 8.0f,
+    val attackTimeMs: Float = 1200.0f,
+    val releaseTimeMs: Float = 5500.0f,
+    val freezeThresholdDb: Float = -48.0f,
+    val sidechainHpFreqHz: Float = 38.0f,
     val limiterEnabled: Boolean = true,
-    val ceilingDb: Float = -0.20f,
-    val softKneeWidthDb: Float = 2.0f,
-    val limiterLookaheadMs: Float = 2.5f,
-    val limiterReleaseMs: Float = 120.0f
+    val ceilingDb: Float = -1.0f,
+    val softKneeWidthDb: Float = 1.0f,
+    val limiterLookaheadMs: Float = 4.0f,
+    val limiterReleaseMs: Float = 180.0f
 ) {
     companion object {
         const val PRESET_SET_AND_FORGET = "Set-And-Forget Leveler"
@@ -239,6 +243,8 @@ data class MeteringData(
     val currentAgcGainDb: Float = 0.0f,
     val isAgcFrozen: Boolean = false,
     val limiterGainReductionDb: Float = 0.0f,
+    val preLimiterClipLeft: Boolean = false,
+    val preLimiterClipRight: Boolean = false,
     val dynamicEqGainsDb: FloatArray = FloatArray(5) { 0.0f },
     val bandPeakDb: FloatArray = FloatArray(5) { -60.0f },
     val bandRmsDb: FloatArray = FloatArray(5) { -60.0f },
@@ -261,6 +267,8 @@ data class MeteringData(
             currentAgcGainDb == other.currentAgcGainDb &&
             isAgcFrozen == other.isAgcFrozen &&
             limiterGainReductionDb == other.limiterGainReductionDb &&
+            preLimiterClipLeft == other.preLimiterClipLeft &&
+            preLimiterClipRight == other.preLimiterClipRight &&
             subBassEnergyDb == other.subBassEnergyDb &&
             dynamicEqGainsDb.contentEquals(other.dynamicEqGainsDb) &&
             bandPeakDb.contentEquals(other.bandPeakDb) &&
@@ -282,6 +290,8 @@ data class MeteringData(
         result = 31 * result + currentAgcGainDb.hashCode()
         result = 31 * result + isAgcFrozen.hashCode()
         result = 31 * result + limiterGainReductionDb.hashCode()
+        result = 31 * result + preLimiterClipLeft.hashCode()
+        result = 31 * result + preLimiterClipRight.hashCode()
         result = 31 * result + subBassEnergyDb.hashCode()
         result = 31 * result + dynamicEqGainsDb.contentHashCode()
         result = 31 * result + bandPeakDb.contentHashCode()
@@ -306,4 +316,26 @@ data class AudioTrackItem(
 object DspMath {
     fun dbToLinear(db: Float): Float = 10.0.pow(db.toDouble() / 20.0).toFloat()
     fun dbToLinearDouble(db: Double): Double = 10.0.pow(db / 20.0)
+
+    fun linearAmplitudeToDbfs(
+        amplitude: Double,
+        minDb: Float = -96.0f,
+        maxDb: Float = 12.0f
+    ): Float {
+        if (!amplitude.isFinite() || amplitude <= 0.0) return minDb
+        return (20.0 * log10(amplitude)).toFloat().coerceIn(minDb, maxDb)
+    }
+
+    fun calculateAgcTargetGainDb(
+        targetLoudnessDb: Double,
+        measuredLoudnessDb: Double,
+        maxHeadroomSafeGainDb: Double,
+        maxBoostDb: Double,
+        maxCutDb: Double
+    ): Double {
+        val lower = min(maxCutDb, maxBoostDb)
+        val upper = maxOf(maxCutDb, maxBoostDb)
+        return min(targetLoudnessDb - measuredLoudnessDb, maxHeadroomSafeGainDb)
+            .coerceIn(lower, upper)
+    }
 }
