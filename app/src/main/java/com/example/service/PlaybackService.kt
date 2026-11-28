@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.view.KeyEvent
 import androidx.annotation.OptIn
@@ -32,8 +33,13 @@ import com.example.ui.MainActivity
 @OptIn(UnstableApi::class)
 object DspEngineHolder {
     val processor: CustomDspAudioProcessor = CustomDspAudioProcessor(outputFloatPcm = false)
+    @Volatile private var globalLoudnessEnhancer: LoudnessEnhancer? = null
 
-    /** Apply model compensation only while a headphone-class output is actually routed. */
+    /**
+     * Try Android's global output-mix effect first so supported devices can apply the
+     * compensation beyond SubPulse. If the OEM rejects session 0, fall back to SubPulse DSP.
+     */
+    @Synchronized
     fun updateOutputRoute(context: Context) {
         val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val headphonesConnected = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
@@ -58,7 +64,35 @@ object DspEngineHolder {
                 model = Build.MODEL
             )
         } else 0.0f
-        processor.setDeviceLoudnessCompensationDb(compensation)
+
+        if (compensation > 0.0f) {
+            val globalApplied = runCatching {
+                val effect = globalLoudnessEnhancer ?: LoudnessEnhancer(0).also {
+                    globalLoudnessEnhancer = it
+                }
+                check(effect.hasControl()) { "Global output-mix effect control unavailable" }
+                effect.setTargetGain((compensation * 100.0f).toInt())
+                effect.setEnabled(true)
+                true
+            }.getOrElse {
+                releaseGlobalLoudnessEnhancer()
+                false
+            }
+            // Avoid double gain: local DSP compensation is disabled when the global mix effect works.
+            processor.setDeviceLoudnessCompensationDb(if (globalApplied) 0.0f else compensation)
+        } else {
+            releaseGlobalLoudnessEnhancer()
+            processor.setDeviceLoudnessCompensationDb(0.0f)
+        }
+    }
+
+    @Synchronized
+    private fun releaseGlobalLoudnessEnhancer() {
+        runCatching {
+            globalLoudnessEnhancer?.setEnabled(false)
+            globalLoudnessEnhancer?.release()
+        }
+        globalLoudnessEnhancer = null
     }
 
     @Volatile
@@ -412,7 +446,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         audioManager.unregisterAudioDeviceCallback(outputDeviceCallback)
-        DspEngineHolder.processor.setDeviceLoudnessCompensationDb(0.0f)
+        DspEngineHolder.updateOutputRoute(this)
         DspEngineHolder.releaseMediaSession(mediaSession)
         mediaSession = null
         super.onDestroy()
