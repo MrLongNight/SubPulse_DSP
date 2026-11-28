@@ -621,4 +621,35 @@ class ExampleRobolectricTest {
         }
     }
 
+
+    @Test
+    fun `fixed set gain applies the same gain without live AGC`() {
+        val processor = CustomDspAudioProcessor()
+        processor.updateDynamicsState(
+            DynamicsState(enabled = false, agcEnabled = false, limiterEnabled = false)
+        )
+        processor.setFixedSetGainDb(6.0f)
+        processor.configure(AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+
+        val input = ByteBuffer.allocateDirect(4096 * 4).order(ByteOrder.nativeOrder())
+        repeat(4096) {
+            input.putShort(3277)
+            input.putShort(3277)
+        }
+        input.flip()
+
+        processor.queueInput(input)
+        val output = processor.getOutput()
+        var sumSquares = 0.0
+        var count = 0
+        while (output.remaining() >= 4) {
+            val sample = output.float.toDouble()
+            sumSquares += sample * sample
+            count++
+        }
+
+        val outputRms = sqrt(sumSquares / count)
+        assertTrue("Fixed +6 dB gain should approximately double a 0.1 input", outputRms in 0.18..0.22)
+    }
+
 }
