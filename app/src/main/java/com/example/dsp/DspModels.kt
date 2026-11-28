@@ -330,6 +330,17 @@ data class AudioTrackItem(
 )
 
 object DspMath {
+    /**
+     * Small compensation for the Nubia Z2462N headphone/output path.
+     * Kept model-specific and applied as an AGC target offset so the existing headroom
+     * guard and lookahead limiter remain responsible for peak safety.
+     */
+    fun deviceLoudnessCompensationDb(manufacturer: String, brand: String, model: String): Float {
+        val isNubia = manufacturer.contains("nubia", ignoreCase = true) ||
+            brand.contains("nubia", ignoreCase = true)
+        return if (isNubia && model.contains("Z2462N", ignoreCase = true)) 3.0f else 0.0f
+    }
+
     fun dbToLinear(db: Float): Float = 10.0.pow(db.toDouble() / 20.0).toFloat()
     fun dbToLinearDouble(db: Double): Double = 10.0.pow(db / 20.0)
 
