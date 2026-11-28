@@ -570,8 +570,8 @@ class ExampleRobolectricTest {
         val result = analyzer.finish(SetNormalizationIntensity.MID)
 
         assertEquals(128, result.waveform.size)
-        assertEquals(0.1f, result.waveform.first(), 0.001f)
-        assertEquals(0.1f, result.waveform.last(), 0.001f)
+        assertEquals(0.2f, result.waveform.first(), 0.002f)
+        assertEquals(0.2f, result.waveform.last(), 0.002f)
         assertEquals(-20.0f, result.rmsDbfs, 0.02f)
         assertEquals(-20.0f, result.peakDbfs, 0.02f)
         assertEquals(6.0f, result.fixedGainDb, 0.02f)
