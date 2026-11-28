@@ -219,7 +219,6 @@ class CustomDspAudioProcessor(
     /** Applies one precomputed constant gain to the complete set; null restores live AGC mode. */
     fun setFixedSetGainDb(value: Float?) {
         fixedSetGainDb = value?.toDouble()?.coerceIn(-24.0, 24.0)
-        currentAgcGainDb = 0.0
     }
 
     fun setDeviceLoudnessCompensationDb(value: Float) {
