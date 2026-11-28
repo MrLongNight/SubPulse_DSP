@@ -410,9 +410,7 @@ fun SubPulseDspStudioScreen(
                                 onPickFilesClick = triggerPickFiles,
                                 onPickFolderClick = triggerPickFolder,
                                 onScanMediaStoreClick = triggerScanMedia,
-                                onPlayTrack = { viewModel.playTrack(it) },
-                                hiddenTrackIds = hiddenTrackIds,
-                                onToggleTrackVisibility = { viewModel.toggleTrackVisibility(it) }
+                                onPlayTrack = { viewModel.playTrack(it) }
                             )
 
                             UiModuleId.TRACK_LIBRARY -> StandaloneLibraryModule(
@@ -900,11 +898,6 @@ private fun DjTransportModule(
             }
 
         }
-    }
-}
-
-@Composable
-private fun DjJumpButton(        }
     }
 }
 
