@@ -173,6 +173,7 @@ fun SubPulseDspStudioScreen(
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val isAnalyzingSet by viewModel.isAnalyzingSet.collectAsStateWithLifecycle()
+    val setNormalizationIntensity by viewModel.setNormalizationIntensity.collectAsStateWithLifecycle()
     val currentPositionMs by viewModel.currentPositionMs.collectAsStateWithLifecycle()
     val durationMs by viewModel.durationMs.collectAsStateWithLifecycle()
     val isUiActive by viewModel.isUiActive.collectAsStateWithLifecycle()
@@ -281,6 +282,8 @@ fun SubPulseDspStudioScreen(
                 primaryAccent = primaryAccent,
                 onOpenSettings = { viewModel.setSettingsOpen(true) },
                 onOpenHeadphoneTest = { showHeadphoneCalibration = true },
+                onCycleNormalizationIntensity = { viewModel.cycleSetNormalizationIntensity() },
+                normalizationIntensityLabel = setNormalizationIntensity.name,
                 isAnalyzingSet = isAnalyzingSet
             )
 
@@ -448,6 +451,8 @@ private fun StudioTopHeaderBar(
     primaryAccent: Color,
     onOpenSettings: () -> Unit,
     onOpenHeadphoneTest: () -> Unit,
+    onCycleNormalizationIntensity: () -> Unit,
+    normalizationIntensityLabel: String,
     isAnalyzingSet: Boolean
 ) {
     Row(
@@ -476,8 +481,11 @@ private fun StudioTopHeaderBar(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onCycleNormalizationIntensity, modifier = Modifier.testTag("btn_normalization_intensity")) {
+            Text(normalizationIntensityLabel, color = StudioTextPrimary, fontSize = 9.sp)
+        }
         if (isAnalyzingSet) {
-            Text("SET-ANALYSE", color = StudioCyan, fontSize = 9.sp, modifier = Modifier.padding(end = 4.dp))
+            Text("ANALYSE", color = StudioCyan, fontSize = 9.sp, modifier = Modifier.padding(end = 4.dp))
         }
         TextButton(onClick = onOpenHeadphoneTest, modifier = Modifier.testTag("btn_headphone_calibration")) {
             Text("AUDIO-TEST", color = StudioTextPrimary, fontSize = 10.sp)
