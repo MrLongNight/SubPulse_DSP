@@ -12,10 +12,10 @@ enum class VisualizerMode(val displayName: String) {
 }
 
 enum class DspRackTab(val title: String) {
-    LOUDNESS("LOUDNESS"),
-    AUTO_EQ("AUTO-EQ"),
-    STATIC_EQ("STATIC EQ"),
-    LIBRARY("LIBRARY")
+    LOUDNESS("LEVEL"),
+    AUTO_EQ("AUTO EQ"),
+    STATIC_EQ("TONE EQ"),
+    LIBRARY("TRACKS")
 }
 
 /**
@@ -43,7 +43,7 @@ enum class UiModuleSize(val shortLabel: String, val displayName: String) {
  * Workspace complexity presets from Super Minimal to HiFi Nerd.
  */
 enum class UiWorkspaceProfile(val displayName: String, val tagline: String) {
-    SUPER_MINIMAL("Super Minimal", "Clean player & subtle wave — automatic background DSP"),
+    SUPER_MINIMAL("Super Minimal", "Player, output meter and essential sound controls"),
     BALANCED_CLUB("Balanced Studio", "Essential meters, visualizer, transport & collapsible rack"),
     HIFI_NERD("HiFi Nerd", "All 6 modules expanded with full mastering telemetry & sliders"),
     CUSTOM("Custom Layout", "Individually arranged via Drag & Drop")
@@ -75,7 +75,7 @@ data class UiWorkspaceState(
                 UiModuleConfig(UiModuleId.TRANSPORT_PLAYER, visible = true, size = UiModuleSize.STANDARD),
                 UiModuleConfig(UiModuleId.PRECISION_METER, visible = true, size = UiModuleSize.STANDARD),
                 UiModuleConfig(UiModuleId.DSP_RACK, visible = true, size = UiModuleSize.COMPACT),
-                UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = true, size = UiModuleSize.EXPANDED),
+                UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = false, size = UiModuleSize.EXPANDED),
                 UiModuleConfig(UiModuleId.VISUALIZER, visible = false, size = UiModuleSize.COMPACT),
                 UiModuleConfig(UiModuleId.QUICK_DSP_STRIP, visible = false, size = UiModuleSize.COMPACT)
             )
@@ -325,6 +325,12 @@ object DspMath {
         if (!amplitude.isFinite() || amplitude <= 0.0) return minDb
         return (20.0 * log10(amplitude)).toFloat().coerceIn(minDb, maxDb)
     }
+
+    fun outputPeakDbfs(metering: MeteringData): Float =
+        maxOf(metering.peakLeftDb, metering.peakRightDb)
+
+    fun hasPreLimiterClipping(metering: MeteringData): Boolean =
+        metering.preLimiterClipLeft || metering.preLimiterClipRight
 
     fun calculateAgcTargetGainDb(
         targetLoudnessDb: Double,

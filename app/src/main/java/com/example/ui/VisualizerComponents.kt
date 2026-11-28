@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dsp.AutoEqState
 import com.example.dsp.DspRackTab
+import com.example.dsp.DspMath
 import com.example.dsp.DynamicsState
 import com.example.dsp.MeteringData
 import com.example.dsp.StaticEqState
@@ -89,6 +90,9 @@ private fun Float.safeCoerceIn(minVal: Float, maxVal: Float): Float {
 private fun dbToMeterFraction(db: Float): Float {
     return ((db - METER_MIN_DB) / METER_SPAN_DB).safeCoerceIn(0.0f, 1.0f)
 }
+
+private fun outputLevelFraction(db: Float): Float =
+    ((db + 60.0f) / 60.0f).safeCoerceIn(0.0f, 1.0f)
 
 /**
  * Summarizes whether specific frequency bands or all bands are overdriving (> 0.0 dBFS pre-limiter).
@@ -276,163 +280,220 @@ private fun StandardMeterBridge(
     metering: MeteringData,
     primaryAccent: Color
 ) {
-    val (isOver, diagText) = buildOverloadDiagnosisText(metering)
+    val inputClipping = DspMath.hasPreLimiterClipping(metering)
+    val statusText = if (inputClipping) {
+        "INPUT CLIPPING BEFORE LIMITER"
+    } else {
+        "NO INPUT CLIPPING DETECTED"
+    }
 
     Column(
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        // Header row with explicit frequency-overload diagnostic badge
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "CLASSIC STUDIO LEVEL METER (-48 .. +6 dBFS)",
-                color = StudioTextSecondary,
-                fontFamily = SpaceGroteskFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp
-            )
-
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "OUTPUT LEVEL",
+                    color = StudioTextPrimary,
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = "After the limiter · dBFS",
+                    color = StudioTextMuted,
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 10.sp
+                )
+            }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (isOver) StudioPurple.copy(alpha = 0.25f) else StudioOledBlack)
-                    .border(
-                        1.dp,
-                        if (isOver) StudioPurpleBright else StudioBorderSubtle,
-                        RoundedCornerShape(6.dp)
-                    )
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                    .background(if (inputClipping) Color(0x33FF3B30) else StudioSurfaceElevated)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
                     .testTag("overload_diagnosis_banner")
             ) {
                 Text(
-                    text = diagText,
-                    color = if (isOver) StudioPurpleBright else StudioGreenMeter,
+                    text = statusText,
+                    color = if (inputClipping) Color(0xFFFF6B60) else StudioGreenMeter,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp,
+                    fontSize = 8.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // L & R Classic Level Meters with 0.0 dBFS clip line & pre-limiter overdrive zone
-        ClassicStereoChannelRow(
+        OutputMeterChannelRow(
             channelLabel = "L",
             rmsDb = metering.rmsLeftDb,
-            outPeakDb = metering.peakLeftDb,
-            preLimiterPeakDb = metering.preLimiterPeakLeftDb,
-            peakHoldDb = metering.peakHoldLeftDb,
+            peakDb = max(metering.peakLeftDb, metering.peakHoldLeftDb),
             primaryAccent = primaryAccent
         )
-        ClassicStereoChannelRow(
+        OutputMeterChannelRow(
             channelLabel = "R",
             rmsDb = metering.rmsRightDb,
-            outPeakDb = metering.peakRightDb,
-            preLimiterPeakDb = metering.preLimiterPeakRightDb,
-            peakHoldDb = metering.peakHoldRightDb,
+            peakDb = max(metering.peakRightDb, metering.peakHoldRightDb),
             primaryAccent = primaryAccent
         )
+        OutputMeterRuler()
 
-        // Calibrated dBFS Scale Ruler aligned with the meter bar
-        ClassicMeterDbfsRuler(
-            startPaddingDp = 22.dp,
-            endPaddingDp = 128.dp
+        Text(
+            text = "Bar fill = average level · marker = held output peak",
+            color = StudioTextMuted,
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 9.sp
         )
 
-        // 5-Band Frequency Overload & Level Strip (32Hz Sub, 75Hz Kick, 250Hz Low-Mid, 1.2kHz Mid, 10kHz High)
-        FiveBandOverloadStrip(
-            metering = metering,
-            primaryAccent = primaryAccent
-        )
-
-        // Bottom telemetry row: AGC Gain, Freeze status & Limiter Gain Reduction
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("AUTOMATIC LEVEL", color = StudioTextMuted, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp)
                 Text(
-                    text = "AGC GAIN",
-                    color = StudioTextSecondary,
+                    text = String.format(Locale.US, "%+.1f dB", metering.currentAgcGainDb),
+                    color = primaryAccent,
                     fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = String.format(Locale.US, "%+5.1f dB", metering.currentAgcGainDb),
-                    color = if (metering.currentAgcGainDb > 0.2f) StudioPurple else primaryAccent,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
                     modifier = Modifier.testTag("agc_gain_value")
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (metering.isAgcFrozen) StudioPurple.copy(alpha = 0.22f) else StudioSurfaceElevated)
-                        .border(
-                            1.dp,
-                            if (metering.isAgcFrozen) StudioPurple else StudioBorderSubtle,
-                            RoundedCornerShape(6.dp)
-                        )
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                        .testTag("agc_frozen_indicator")
-                ) {
-                    Text(
-                        text = if (metering.isAgcFrozen) "FROZEN" else "TRACKING",
-                        color = if (metering.isAgcFrozen) StudioPurple else StudioTextMuted,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
             }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                Text("LIMITER REDUCTION", color = StudioTextMuted, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp)
                 Text(
-                    text = "LIM GR",
-                    color = StudioTextSecondary,
+                    text = if (abs(metering.limiterGainReductionDb) < 0.1f) {
+                        "Idle"
+                    } else {
+                        String.format(Locale.US, "%+.1f dB", metering.limiterGainReductionDb)
+                    },
+                    color = if (metering.limiterGainReductionDb < -0.1f) StudioAmber else StudioTextSecondary,
                     fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Canvas(
-                    modifier = Modifier
-                        .width(68.dp)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(StudioOledBlack)
-                ) {
-                    val grAbs = abs(metering.limiterGainReductionDb).coerceIn(0f, 12f)
-                    val fraction = (grAbs / 12f).coerceIn(0f, 1f)
-                    val barWidth = size.width * fraction
-                    drawRect(
-                        color = StudioCyan,
-                        topLeft = Offset(size.width - barWidth, 0f),
-                        size = Size(barWidth, size.height)
-                    )
-                }
-                Text(
-                    text = String.format(Locale.US, "%5.1f dB", metering.limiterGainReductionDb),
-                    color = if (metering.limiterGainReductionDb < -0.1f) StudioCyan else StudioTextSecondary,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
                     modifier = Modifier.testTag("limiter_gr_value")
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun OutputMeterChannelRow(
+    channelLabel: String,
+    rmsDb: Float,
+    peakDb: Float,
+    primaryAccent: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = channelLabel,
+            color = primaryAccent,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            modifier = Modifier.width(16.dp)
+        )
+        Canvas(
+            modifier = Modifier.weight(1f).height(18.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(StudioOledBlack)
+                .border(1.dp, StudioBorderSubtle, RoundedCornerShape(4.dp))
+        ) {
+            val w = size.width
+            val h = size.height
+            val minus12 = w * outputLevelFraction(-12f)
+            val minus6 = w * outputLevelFraction(-6f)
+            val minus3 = w * outputLevelFraction(-3f)
+            drawRect(StudioGreenMeter.copy(alpha = 0.10f), Offset.Zero, Size(minus12, h))
+            drawRect(StudioAmber.copy(alpha = 0.10f), Offset(minus12, 0f), Size(minus6 - minus12, h))
+            drawRect(Color(0xFFFF3B30).copy(alpha = 0.10f), Offset(minus3, 0f), Size(w - minus3, h))
+            for (db in floatArrayOf(-48f, -36f, -24f, -18f, -12f, -6f)) {
+                val x = w * outputLevelFraction(db)
+                drawLine(StudioBorderSubtle.copy(alpha = 0.75f), Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
+            }
+
+            val rmsX = (w * outputLevelFraction(rmsDb)).coerceIn(0f, w)
+            if (rmsX > 0f) {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0.0f to StudioGreenMeter,
+                            outputLevelFraction(-12f) to StudioGreenMeter,
+                            outputLevelFraction(-6f) to StudioAmber,
+                            1.0f to Color(0xFFFF3B30)
+                        ),
+                        startX = 0f,
+                        endX = w
+                    ),
+                    topLeft = Offset(0f, 1f),
+                    size = Size(rmsX, h - 2f)
+                )
+            }
+            val peakX = (w * outputLevelFraction(peakDb)).coerceIn(0f, w)
+            drawLine(
+                color = Color.White,
+                start = Offset(peakX, 0f),
+                end = Offset(peakX, h),
+                strokeWidth = 2.2f,
+                cap = StrokeCap.Round
+            )
+        }
+        Column(
+            modifier = Modifier.width(90.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = String.format(Locale.US, "PK %5.1f dBFS", peakDb),
+                color = StudioTextPrimary,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = String.format(Locale.US, "RMS %5.1f dBFS", rmsDb),
+                color = StudioTextMuted,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 8.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutputMeterRuler() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 98.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        listOf("-60", "-48", "-36", "-24", "-18", "-12", "-6", "0").forEach { label ->
+            Text(
+                text = label,
+                color = if (label == "0") StudioTextPrimary else StudioTextMuted,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 8.sp,
+                maxLines = 1
+            )
         }
     }
 }

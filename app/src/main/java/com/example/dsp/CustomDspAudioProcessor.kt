@@ -814,23 +814,24 @@ class CustomDspAudioProcessor(
             .toFloat()
             .coerceIn(-24.0f, 0.0f)
 
-        // Ballistic Peak-Hold for Left and Right (~1.45s at 20 fps, then 0.45 dB/frame decay)
-        if (preLimPeakLDb >= peakHoldLeftDbState) {
-            peakHoldLeftDbState = preLimPeakLDb
+        // Output peak hold follows the post-limiter signal shown by the normal meter.
+        // Pre-limiter overload is reported independently through preLimiterClipLeft/Right.
+        if (peakLDb >= peakHoldLeftDbState) {
+            peakHoldLeftDbState = peakLDb
             peakHoldLeftCounter = 29
         } else if (peakHoldLeftCounter > 0) {
             peakHoldLeftCounter--
         } else {
-            peakHoldLeftDbState = max(preLimPeakLDb, (peakHoldLeftDbState - 0.45f).coerceAtLeast(MIN_DB))
+            peakHoldLeftDbState = max(peakLDb, (peakHoldLeftDbState - 0.45f).coerceAtLeast(MIN_DB))
         }
 
-        if (preLimPeakRDb >= peakHoldRightDbState) {
-            peakHoldRightDbState = preLimPeakRDb
+        if (peakRDb >= peakHoldRightDbState) {
+            peakHoldRightDbState = peakRDb
             peakHoldRightCounter = 29
         } else if (peakHoldRightCounter > 0) {
             peakHoldRightCounter--
         } else {
-            peakHoldRightDbState = max(preLimPeakRDb, (peakHoldRightDbState - 0.45f).coerceAtLeast(MIN_DB))
+            peakHoldRightDbState = max(peakRDb, (peakHoldRightDbState - 0.45f).coerceAtLeast(MIN_DB))
         }
 
         val targetFftOut = if (useBufferA) emitFftA else emitFftB

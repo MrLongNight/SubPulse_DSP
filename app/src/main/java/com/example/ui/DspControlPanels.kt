@@ -365,17 +365,38 @@ private fun LoudnessControlPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         PresetAndBypassHeader(
-            stageTitle = "K-WEIGHTED SIDECHAIN AGC & BRICKWALL LIMITER",
+            stageTitle = "AUTOMATIC LEVEL CONTROL",
             enabled = state.enabled,
             activePreset = state.presetName,
             presets = DspPreferencesRepository.DYNAMICS_PRESETS,
             primaryAccent = primaryAccent,
             onToggleEnabled = onToggleEnabled,
             onSelectPreset = onSelectPreset,
-            switchTestTag = "dynamics_bypass_switch"
+            switchTestTag = "dynamics_bypass_switch",
+            displayPresetLabel = { preset ->
+                when (preset) {
+                    DynamicsState.PRESET_SET_AND_FORGET -> "Recommended"
+                    DynamicsState.PRESET_MAX_HARDWARE_BOOST -> "More volume"
+                    DynamicsState.PRESET_TRANSPARENT_MASTERING -> "Gentler"
+                    DynamicsState.PRESET_CUSTOM -> "Custom"
+                    else -> preset
+                }
+            }
         )
 
-        // Primary Macro Sliders (Always Visible)
+        Text(
+            text = when (state.presetName) {
+                DynamicsState.PRESET_SET_AND_FORGET -> "Balances differences between tracks. A good starting point for everyday listening."
+                DynamicsState.PRESET_MAX_HARDWARE_BOOST -> "Pushes playback louder and can make the limiter work harder."
+                DynamicsState.PRESET_TRANSPARENT_MASTERING -> "Makes gentler level changes and preserves more of the original dynamics."
+                else -> "Your own settings. Change one control at a time and listen to the result."
+            },
+            color = StudioTextMuted,
+            fontFamily = PlusJakartaFontFamily,
+            fontSize = 10.sp
+        )
+
+        // Primary control: the target level is the one setting most people need to adjust.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -386,24 +407,9 @@ private fun LoudnessControlPanel(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             DspSliderRow(
-                label = "Hardware Pre-Gain (Output Boost)",
-                valueText = String.format(Locale.US, "%+5.1f dB", state.preGainDb),
-                value = state.preGainDb,
-                valueRange = 0.0f..18.0f,
-                accentColor = StudioAmber,
-                onValueChange = {
-                    onUpdate(
-                        it, state.agcEnabled, state.targetLoudnessDb, state.maxBoostDb, state.maxCutDb,
-                        state.rmsWindowSeconds, state.attackTimeMs, state.releaseTimeMs, state.freezeThresholdDb,
-                        state.sidechainHpFreqHz, state.limiterEnabled, state.ceilingDb, state.softKneeWidthDb,
-                        state.limiterLookaheadMs, state.limiterReleaseMs
-                    )
-                }
-            )
-
-            DspSliderRow(
-                label = "AGC Target Loudness",
+                label = "Target average level",
                 valueText = String.format(Locale.US, "%5.1f dBFS", state.targetLoudnessDb),
+                description = "Move closer to 0 dBFS for louder playback; lower values leave more peak headroom.",
                 value = state.targetLoudnessDb,
                 valueRange = -24.0f..-6.0f,
                 accentColor = primaryAccent,
@@ -440,7 +446,7 @@ private fun LoudnessControlPanel(
         if (!forceExpandAll) {
             ExpertAccordionButton(
                 expanded = showExpert,
-                label = if (showExpert) "Hide Mastering & Sidechain Fine-Tuning" else "Show Mastering & Sidechain Fine-Tuning (9 Sliders)",
+                label = if (showExpert) "Hide advanced controls" else "Advanced controls",
                 primaryAccent = primaryAccent,
                 onClick = { showExpert = !showExpert }
             )
@@ -457,6 +463,35 @@ private fun LoudnessControlPanel(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
+                    text = "ADVANCED LEVEL CONTROL",
+                    color = primaryAccent,
+                    fontFamily = SpaceGroteskFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp
+                )
+                Text(
+                    text = "These settings affect how quickly and how strongly the automatic leveler reacts. Most people can leave them unchanged.",
+                    color = StudioTextMuted,
+                    fontFamily = PlusJakartaFontFamily,
+                    fontSize = 10.sp
+                )
+                DspSliderRow(
+                    label = "Input trim before automatic level control",
+                    valueText = String.format(Locale.US, "%+5.1f dB", state.preGainDb),
+                    value = state.preGainDb,
+                    valueRange = 0.0f..18.0f,
+                    accentColor = StudioAmber,
+                    onValueChange = {
+                        onUpdate(
+                            it, state.agcEnabled, state.targetLoudnessDb, state.maxBoostDb, state.maxCutDb,
+                            state.rmsWindowSeconds, state.attackTimeMs, state.releaseTimeMs, state.freezeThresholdDb,
+                            state.sidechainHpFreqHz, state.limiterEnabled, state.ceilingDb, state.softKneeWidthDb,
+                            state.limiterLookaheadMs, state.limiterReleaseMs
+                        )
+                    }
+                )
+                HorizontalDivider(color = StudioBorderSubtle)
+                Text(
                     text = "AGC RANGE & DJ BREAK PROTECTION",
                     color = primaryAccent,
                     fontFamily = SpaceGroteskFontFamily,
@@ -465,7 +500,7 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "AGC Max Boost",
+                    label = "Maximum automatic boost",
                     valueText = String.format(Locale.US, "%+5.1f dB", state.maxBoostDb),
                     value = state.maxBoostDb,
                     valueRange = 0.0f..18.0f,
@@ -481,7 +516,7 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "AGC Max Cut",
+                    label = "Maximum automatic reduction",
                     valueText = String.format(Locale.US, "%5.1f dB", state.maxCutDb),
                     value = state.maxCutDb,
                     valueRange = -12.0f..0.0f,
@@ -497,7 +532,7 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "DJ Break-Freeze Threshold",
+                    label = "Treat very quiet sections as breaks",
                     valueText = String.format(Locale.US, "%5.1f dBFS", state.freezeThresholdDb),
                     value = state.freezeThresholdDb,
                     valueRange = -60.0f..-20.0f,
@@ -513,7 +548,7 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "Sidechain HPF (Detector Only)",
+                    label = "Low-frequency filtering for level detection",
                     valueText = String.format(Locale.US, "%4.0f Hz", state.sidechainHpFreqHz),
                     value = state.sidechainHpFreqHz,
                     valueRange = 20.0f..180.0f,
@@ -529,7 +564,7 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "AGC Programme Window",
+                    label = "Loudness averaging time",
                     valueText = String.format(Locale.US, "%4.1f s", state.rmsWindowSeconds),
                     value = state.rmsWindowSeconds,
                     valueRange = 1.0f..12.0f,
@@ -545,7 +580,7 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "AGC Attack Speed",
+                    label = "How quickly the leveler turns volume down",
                     valueText = String.format(Locale.US, "%4.0f ms", state.attackTimeMs),
                     value = state.attackTimeMs,
                     valueRange = 50.0f..2000.0f,
@@ -561,7 +596,7 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "AGC Release Speed",
+                    label = "How quickly the leveler restores volume",
                     valueText = String.format(Locale.US, "%4.0f ms", state.releaseTimeMs),
                     value = state.releaseTimeMs,
                     valueRange = 500.0f..8000.0f,
@@ -1240,7 +1275,8 @@ private fun PresetAndBypassHeader(
     primaryAccent: Color,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectPreset: (String) -> Unit,
-    switchTestTag: String
+    switchTestTag: String,
+    displayPresetLabel: (String) -> String = { it }
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
@@ -1294,7 +1330,7 @@ private fun PresetAndBypassHeader(
                     onClick = { onSelectPreset(preset) },
                     label = {
                         Text(
-                            text = preset,
+                            text = displayPresetLabel(preset),
                             fontFamily = PlusJakartaFontFamily,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1316,6 +1352,7 @@ private fun PresetAndBypassHeader(
 private fun DspSliderRow(
     label: String,
     valueText: String,
+    description: String? = null,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     accentColor: Color,
@@ -1339,6 +1376,14 @@ private fun DspSliderRow(
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp
+            )
+        }
+        if (!description.isNullOrBlank()) {
+            Text(
+                text = description,
+                color = StudioTextMuted,
+                fontFamily = PlusJakartaFontFamily,
+                fontSize = 10.sp
             )
         }
         Slider(
