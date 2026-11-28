@@ -3,6 +3,9 @@ package com.example.service
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.view.KeyEvent
 import androidx.annotation.OptIn
@@ -30,14 +33,29 @@ import com.example.ui.MainActivity
 object DspEngineHolder {
     val processor: CustomDspAudioProcessor = CustomDspAudioProcessor(outputFloatPcm = false)
 
-    init {
-        processor.setDeviceLoudnessCompensationDb(
+    /** Apply model compensation only while a headphone-class output is actually routed. */
+    fun updateOutputRoute(context: Context) {
+        val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val headphoneTypes = setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER
+        )
+        val headphonesConnected = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type in headphoneTypes }
+        val compensation = if (headphonesConnected) {
             DspMath.deviceLoudnessCompensationDb(
                 manufacturer = Build.MANUFACTURER,
                 brand = Build.BRAND,
                 model = Build.MODEL
             )
-        )
+        } else 0.0f
+        processor.setDeviceLoudnessCompensationDb(compensation)
     }
 
     @Volatile
@@ -105,9 +123,9 @@ object DspEngineHolder {
             .build()
 
         val created = ExoPlayer.Builder(appContext, renderersFactory)
-            .setAudioAttributes(audioAttributes, false)
+            .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NONE)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setUsePlatformDiagnostics(!isRobolectric)
             .build()
 
@@ -342,9 +360,22 @@ object DspEngineHolder {
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private lateinit var audioManager: AudioManager
+    private val outputDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            DspEngineHolder.updateOutputRoute(this@PlaybackService)
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            DspEngineHolder.updateOutputRoute(this@PlaybackService)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.registerAudioDeviceCallback(outputDeviceCallback, null)
+        DspEngineHolder.updateOutputRoute(this)
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -377,6 +408,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        audioManager.unregisterAudioDeviceCallback(outputDeviceCallback)
+        DspEngineHolder.processor.setDeviceLoudnessCompensationDb(0.0f)
         DspEngineHolder.releaseMediaSession(mediaSession)
         mediaSession = null
         super.onDestroy()
