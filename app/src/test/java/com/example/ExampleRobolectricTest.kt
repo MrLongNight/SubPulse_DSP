@@ -17,6 +17,9 @@ import com.example.dsp.dspRackTabsFor
 import com.example.dsp.dspRackTabsFor
 import com.example.dsp.DynamicsState
 import com.example.dsp.StaticEqState
+import com.example.dsp.SetAudioAnalyzer
+import com.example.dsp.SetNormalizationIntensity
+import com.example.dsp.SetAnalysisResult
 import com.example.dsp.UiModuleId
 import com.example.dsp.UiModuleSize
 import com.example.dsp.UiWorkspaceProfile
@@ -604,6 +607,17 @@ class ExampleRobolectricTest {
         assertTrue(soft.fixedGainDb < mid.fixedGainDb)
         assertTrue(mid.fixedGainDb < extreme.fixedGainDb)
         assertTrue(extreme.normalizedPeakDbfs <= -1.0f + 0.02f)
+    }
+
+
+    @Test
+    fun `set analysis refuses to calculate normalization before the entire set was analyzed`() {
+        val analyzer = SetAudioAnalyzer(totalFrames = 100L)
+        analyzer.addPcm(FloatArray(100) { 0.1f }, channelCount = 1)
+
+        assertThrows(IllegalStateException::class.java) {
+            analyzer.finish(SetNormalizationIntensity.MID)
+        }
     }
 
 }
