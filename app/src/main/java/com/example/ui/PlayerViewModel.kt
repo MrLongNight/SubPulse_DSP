@@ -27,6 +27,8 @@ import com.example.dsp.DspRackTab
 import com.example.dsp.DynamicsState
 import com.example.dsp.MeteringData
 import com.example.dsp.StaticEqState
+import com.example.dsp.SetAudioFileAnalyzer
+import com.example.dsp.SetNormalizationIntensity
 import com.example.dsp.StudioAccentTheme
 import com.example.dsp.UiModuleId
 import com.example.dsp.UiModuleSize
@@ -52,6 +54,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -117,7 +120,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var activePlayer: Player? = null
     private var meteringCollectorJob: Job? = null
     private var positionTickerJob: Job? = null
+    private var setAnalysisJob: Job? = null
+    private var playRequestId: Long = 0L
+    private val analyzedSetGainDb = ConcurrentHashMap<String, Float>()
     private val libraryMutationMutex = Mutex()
+    private val _isAnalyzingSet = MutableStateFlow(false)
+    val isAnalyzingSet: StateFlow<Boolean> = _isAnalyzingSet.asStateFlow()
     @Volatile
     private var pendingPlayOnInit: Boolean = false
 
@@ -763,14 +771,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
             .build()
 
-        player.volume = 1.0f
-        player.setMediaItem(item, startPos)
-        player.prepare()
-        if (autoPlay) {
-            player.playWhenReady = true
-            player.play()
-        } else {
-            player.playWhenReady = false
+        // Decode and analyze the complete DJ set before starting playback. Only chunk-sized PCM
+        // buffers exist during analysis; the result is one constant gain for the entire file.
+        val requestId = ++playRequestId
+        setAnalysisJob?.cancel()
+        _isAnalyzingSet.value = true
+        dspProcessor.setFixedSetGainDb(null)
+        setAnalysisJob = viewModelScope.launch {
+            val fixedGainDb = analyzedSetGainDb[track.uriString] ?: withContext(Dispatchers.IO) {
+                SetAudioFileAnalyzer.analyze(
+                    context = appContext,
+                    uri = Uri.parse(track.uriString),
+                    intensity = SetNormalizationIntensity.MID
+                )?.fixedGainDb
+            }?.also { analyzedSetGainDb[track.uriString] = it }
+
+            if (requestId != playRequestId) return@launch
+            dspProcessor.setFixedSetGainDb(fixedGainDb)
+            _isAnalyzingSet.value = false
+            player.volume = 1.0f
+            player.setMediaItem(item, startPos)
+            player.prepare()
+            if (autoPlay) {
+                player.playWhenReady = true
+                player.play()
+            } else {
+                player.playWhenReady = false
+            }
         }
     }
 
@@ -1185,6 +1212,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        setAnalysisJob?.cancel()
+        _isAnalyzingSet.value = false
         persistCurrentPosition()
         activePlayer?.removeListener(playerListener)
         super.onCleared()
