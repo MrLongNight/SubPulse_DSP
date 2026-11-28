@@ -172,6 +172,7 @@ fun SubPulseDspStudioScreen(
     val hiddenTrackIds by viewModel.hiddenTrackIds.collectAsStateWithLifecycle()
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val isAnalyzingSet by viewModel.isAnalyzingSet.collectAsStateWithLifecycle()
     val currentPositionMs by viewModel.currentPositionMs.collectAsStateWithLifecycle()
     val durationMs by viewModel.durationMs.collectAsStateWithLifecycle()
     val isUiActive by viewModel.isUiActive.collectAsStateWithLifecycle()
@@ -279,7 +280,8 @@ fun SubPulseDspStudioScreen(
             StudioTopHeaderBar(
                 primaryAccent = primaryAccent,
                 onOpenSettings = { viewModel.setSettingsOpen(true) },
-                onOpenHeadphoneTest = { showHeadphoneCalibration = true }
+                onOpenHeadphoneTest = { showHeadphoneCalibration = true },
+                isAnalyzingSet = isAnalyzingSet
             )
 
             val visibleModules = remember(workspaceState.modules) {
@@ -445,7 +447,8 @@ fun SubPulseDspStudioScreen(
 private fun StudioTopHeaderBar(
     primaryAccent: Color,
     onOpenSettings: () -> Unit,
-    onOpenHeadphoneTest: () -> Unit
+    onOpenHeadphoneTest: () -> Unit,
+    isAnalyzingSet: Boolean
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -473,6 +476,9 @@ private fun StudioTopHeaderBar(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+        if (isAnalyzingSet) {
+            Text("SET-ANALYSE", color = StudioCyan, fontSize = 9.sp, modifier = Modifier.padding(end = 4.dp))
+        }
         TextButton(onClick = onOpenHeadphoneTest, modifier = Modifier.testTag("btn_headphone_calibration")) {
             Text("AUDIO-TEST", color = StudioTextPrimary, fontSize = 10.sp)
         }
