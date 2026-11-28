@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.dsp.CustomDspAudioProcessor
+import com.example.dsp.DspMath
 import com.example.ui.MainActivity
 
 /**
@@ -28,6 +29,16 @@ import com.example.ui.MainActivity
 @OptIn(UnstableApi::class)
 object DspEngineHolder {
     val processor: CustomDspAudioProcessor = CustomDspAudioProcessor(outputFloatPcm = false)
+
+    init {
+        processor.setDeviceLoudnessCompensationDb(
+            DspMath.deviceLoudnessCompensationDb(
+                manufacturer = Build.MANUFACTURER,
+                brand = Build.BRAND,
+                model = Build.MODEL
+            )
+        )
+    }
 
     @Volatile
     private var sharedPlayer: ExoPlayer? = null
