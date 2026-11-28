@@ -75,8 +75,11 @@ class SetAudioAnalyzer(
         processedFrames += framesToRead
     }
 
-    fun finish(intensity: SetNormalizationIntensity): SetAnalysisResult {
+    fun finish(intensity: SetNormalizationIntensity, allowPartial: Boolean = false): SetAnalysisResult {
         check(processedFrames > 0L && sampleCount > 0L) { "No decoded audio frames were analyzed" }
+        if (!allowPartial) {
+            check(processedFrames == totalFrames) { "Analyze the complete set before calculating its fixed gain" }
+        }
         val rms = sqrt(sumSquares / sampleCount)
         val rmsDb = amplitudeToDbfs(rms)
         val peakDb = amplitudeToDbfs(peak)
