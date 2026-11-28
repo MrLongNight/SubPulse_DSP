@@ -36,18 +36,21 @@ object DspEngineHolder {
     /** Apply model compensation only while a headphone-class output is actually routed. */
     fun updateOutputRoute(context: Context) {
         val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val headphoneTypes = setOf(
-            AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_USB_DEVICE,
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-            AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_BLE_SPEAKER
-        )
-        val headphonesConnected = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .any { it.type in headphoneTypes }
+        val headphonesConnected = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
+            when (device.type) {
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET,
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_BLE_HEADSET -> true
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> {
+                    val name = device.productName.toString().lowercase()
+                    listOf("headphone", "headset", "earbud", "earphone", "buds", "airpod", "jbl", "in-ear")
+                        .any(name::contains)
+                }
+                else -> false
+            }
+        }
         val compensation = if (headphonesConnected) {
             DspMath.deviceLoudnessCompensationDb(
                 manufacturer = Build.MANUFACTURER,
