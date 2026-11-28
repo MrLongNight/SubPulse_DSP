@@ -287,9 +287,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startMeteringCollection() {
         if (meteringCollectorJob?.isActive == true) return
-        meteringCollectorJob = viewModelScope.launch {
-            dspProcessor.meteringFlow.collect { data ->
-                _meteringState.value = data
+        meteringCollectorJob = viewModelScope.launch(Dispatchers.Default) {
+            _meteringState.value = dspProcessor.snapshotMeteringData()
+            dspProcessor.meteringFlow.collect {
+                _meteringState.value = dspProcessor.snapshotMeteringData()
             }
         }
     }
