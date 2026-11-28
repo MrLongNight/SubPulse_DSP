@@ -484,6 +484,7 @@ private fun StudioTopHeaderBar(
         ) {
             Icon(Icons.Filled.Settings, contentDescription = "Open Settings", tint = StudioTextPrimary, modifier = Modifier.size(18.dp))
         }
+        }
     }
 }
 
