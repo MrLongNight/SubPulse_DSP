@@ -108,6 +108,7 @@ class CustomDspAudioProcessor(
     private var agcFastPeakEnv: Double = 0.0
     private var currentAgcGainDb: Double = 0.0
     @Volatile private var deviceLoudnessCompensationDb: Double = 0.0
+    @Volatile private var fixedSetGainDb: Double? = null
     private var isAgcFrozenState: Boolean = false
 
     // --- Stage 4: True-Stereo Lookahead Brickwall Limiter (Linear Envelope Soft-Knee + Sub-Bass Hold) ---
@@ -215,6 +216,12 @@ class CustomDspAudioProcessor(
     }
 
     /** Set by the playback host for a narrowly targeted device compensation. */
+    /** Applies one precomputed constant gain to the complete set; null restores live AGC mode. */
+    fun setFixedSetGainDb(value: Float?) {
+        fixedSetGainDb = value?.toDouble()?.coerceIn(-24.0, 24.0)
+        currentAgcGainDb = 0.0
+    }
+
     fun setDeviceLoudnessCompensationDb(value: Float) {
         deviceLoudnessCompensationDb = value.coerceIn(0.0f, 4.5f).toDouble()
     }
@@ -414,6 +421,8 @@ class CustomDspAudioProcessor(
         val autoEq = autoEqRef.get()
         val staticEq = staticEqRef.get()
         val dyn = dynamicsRef.get()
+        val fixedGainDbSnapshot = fixedSetGainDb
+        val fixedGainLinear = fixedGainDbSnapshot?.let { 10.0.pow(it / 20.0) } ?: 1.0
         val uiActive = isUiVisible.get()
         val analyzerActive = uiActive && detailedVisualizationEnabled.get()
 
@@ -582,11 +591,14 @@ class CustomDspAudioProcessor(
             var preLimiterL = sampleL
             var preLimiterR = sampleR
 
+            sampleL *= fixedGainLinear
+            sampleR *= fixedGainLinear
+
             if (dyn.enabled) {
                 sampleL *= preGainLinear
                 sampleR *= preGainLinear
 
-                if (dyn.agcEnabled) {
+                if (dyn.agcEnabled && fixedGainDbSnapshot == null) {
                     // 1. Inaudible sidechain detector path: High-Pass (prevents sub-bass pumping) + K-Weighting Shelf
                     val sidechainMono = 0.5 * (sampleL + sampleR)
                     val hpFiltered = agcSidechainHpFilter.processMonoDetector(sidechainMono)
