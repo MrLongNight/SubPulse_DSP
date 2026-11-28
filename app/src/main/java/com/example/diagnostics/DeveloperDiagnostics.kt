@@ -49,7 +49,7 @@ object DeveloperDiagnostics {
             if (previous != null) {
                 previous.uncaughtException(thread, error)
             } else {
-                thread.threadGroup.uncaughtException(thread, error)
+                thread.threadGroup?.uncaughtException(thread, error) ?: error.printStackTrace()
             }
         }
         crashHandlerInstalled = true

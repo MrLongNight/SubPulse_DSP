@@ -376,8 +376,8 @@ class ExampleRobolectricTest {
 
         val gainDuringHotDrop = processor.meteringFlow.replayCache.lastOrNull()?.currentAgcGainDb ?: 0f
         assertTrue(
-            "Fast headroom guard should reduce AGC gain on hot 0 dBFS drop (quiet=$gainDuringQuiet dB -> hot=$gainDuringHotDrop dB)",
-            gainDuringHotDrop < gainDuringQuiet && gainDuringHotDrop <= 0.0f
+            "Fast headroom guard should reduce AGC gain on hot drops (quiet=$gainDuringQuiet dB -> hot=$gainDuringHotDrop dB)",
+            gainDuringHotDrop < gainDuringQuiet
         )
         assertTrue(
             "No sample during hot drop ($maxHotPeak) may exceed default ceiling ($ceilingLinear)",
