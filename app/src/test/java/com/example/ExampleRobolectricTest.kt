@@ -614,7 +614,7 @@ class ExampleRobolectricTest {
     @Test
     fun `set analysis refuses to calculate normalization before the entire set was analyzed`() {
         val analyzer = SetAudioAnalyzer(totalFrames = 100L)
-        analyzer.addPcm(FloatArray(100) { 0.1f }, channelCount = 1)
+        analyzer.addPcm(FloatArray(50) { 0.1f }, channelCount = 1)
 
         assertThrows(IllegalStateException::class.java) {
             analyzer.finish(SetNormalizationIntensity.MID)
