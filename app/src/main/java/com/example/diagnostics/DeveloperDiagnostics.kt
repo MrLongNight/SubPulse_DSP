@@ -57,6 +57,8 @@ object DeveloperDiagnostics {
 
     private fun sanitize(value: String): String {
         return value
+            .replace(Regex("""file:///storage/emulated/\d+/[^\s)]+"""), "[storage-path]")
+            .replace(Regex("""file:///data/(?:user|user_de)/\d+/[^\s)]+"""), "[app-private-path]")
             .replace(Regex("""/storage/emulated/\d+/[^\s)]+"""), "[storage-path]")
             .replace(Regex("""/data/(?:user|user_de)/\d+/[^\s)]+"""), "[app-private-path]")
             .replace(Regex("""(?:content|file)://[^\s)]+"""), "[media-uri]")
