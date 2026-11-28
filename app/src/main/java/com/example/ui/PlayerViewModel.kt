@@ -126,6 +126,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val libraryMutationMutex = Mutex()
     private val _isAnalyzingSet = MutableStateFlow(false)
     val isAnalyzingSet: StateFlow<Boolean> = _isAnalyzingSet.asStateFlow()
+    private val _setNormalizationIntensity = MutableStateFlow(SetNormalizationIntensity.MID)
+    val setNormalizationIntensity: StateFlow<SetNormalizationIntensity> = _setNormalizationIntensity.asStateFlow()
+
+    fun cycleSetNormalizationIntensity() {
+        _setNormalizationIntensity.value = when (_setNormalizationIntensity.value) {
+            SetNormalizationIntensity.SOFT -> SetNormalizationIntensity.MID
+            SetNormalizationIntensity.MID -> SetNormalizationIntensity.EXTREME
+            SetNormalizationIntensity.EXTREME -> SetNormalizationIntensity.SOFT
+        }
+        analyzedSetGainDb.clear()
+    }
     @Volatile
     private var pendingPlayOnInit: Boolean = false
 
@@ -774,6 +785,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         // Decode and analyze the complete DJ set before starting playback. Only chunk-sized PCM
         // buffers exist during analysis; the result is one constant gain for the entire file.
         val requestId = ++playRequestId
+        val selectedIntensity = _setNormalizationIntensity.value
         setAnalysisJob?.cancel()
         _isAnalyzingSet.value = true
         dspProcessor.setFixedSetGainDb(null)
@@ -782,7 +794,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 SetAudioFileAnalyzer.analyze(
                     context = appContext,
                     uri = Uri.parse(track.uriString),
-                    intensity = SetNormalizationIntensity.MID
+                    intensity = selectedIntensity
                 )?.fixedGainDb
             }?.also { analyzedSetGainDb[track.uriString] = it }
 
