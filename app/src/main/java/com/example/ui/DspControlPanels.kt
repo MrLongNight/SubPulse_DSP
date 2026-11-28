@@ -82,6 +82,7 @@ import com.example.data.DspPreferencesRepository
 import com.example.dsp.AudioTrackItem
 import com.example.dsp.AutoEqState
 import com.example.dsp.DspRackTab
+import com.example.dsp.dspRackTabsFor
 import com.example.dsp.DynamicsState
 import com.example.dsp.MeteringData
 import com.example.dsp.StaticEqState
@@ -107,7 +108,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Adaptive 4-Tab DSP Mastering Rack (`DSP_RACK`).
+ * Compact daily sound controls with optional expanded EQ and track-library destinations.
  * Adapts parameter density cleanly between COMPACT (essential macros),
  * STANDARD (progressive disclosure with expandable expert drawer),
  * and EXPANDED (all granular HiFi-Nerd mastering sliders open).
@@ -168,6 +169,8 @@ fun DspRackSection(
 ) {
     val forceExpandAll = displaySize == UiModuleSize.EXPANDED || alwaysExpandExpert
     val isCompactMode = displaySize == UiModuleSize.COMPACT
+    val visibleTabs = dspRackTabsFor(displaySize)
+    val activeTab = if (selectedTab in visibleTabs) selectedTab else DspRackTab.LOUDNESS
 
     Surface(
         color = StudioCardAnthracite,
@@ -177,7 +180,7 @@ fun DspRackSection(
             .border(1.dp, StudioBorderSubtle, RoundedCornerShape(16.dp))
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Pill-Style 4-Tab Bar (LOUDNESS | AUTO-EQ | STATIC EQ | LIBRARY)
+            // Compact mode keeps only the two everyday destinations: level and tracks.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -185,7 +188,7 @@ fun DspRackSection(
                     .padding(6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                DspRackTab.entries.forEach { tab ->
+                visibleTabs.forEach { tab ->
                     val isSelected = tab == selectedTab
                     Box(
                         contentAlignment = Alignment.Center,
@@ -214,7 +217,7 @@ fun DspRackSection(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                when (selectedTab) {
+                when (activeTab) {
                     DspRackTab.LOUDNESS -> LoudnessControlPanel(
                         state = dynamicsState,
                         isCompactMode = isCompactMode,
@@ -407,9 +410,9 @@ private fun LoudnessControlPanel(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             DspSliderRow(
-                label = "Target average level",
+                label = "Target playback loudness",
                 valueText = String.format(Locale.US, "%5.1f dBFS", state.targetLoudnessDb),
-                description = "Move closer to 0 dBFS for louder playback; lower values leave more peak headroom.",
+                description = "Sets the average level the app aims for. Higher is louder; lower leaves more peak headroom.",
                 value = state.targetLoudnessDb,
                 valueRange = -24.0f..-6.0f,
                 accentColor = primaryAccent,

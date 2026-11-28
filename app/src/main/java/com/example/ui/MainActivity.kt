@@ -271,11 +271,7 @@ fun SubPulseDspStudioScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             StudioTopHeaderBar(
-                activeProfile = workspaceState.profile,
-                isLayoutEditMode = false,
                 primaryAccent = primaryAccent,
-                onSelectProfile = { viewModel.applyWorkspaceProfile(it) },
-                onToggleEditMode = { viewModel.toggleLayoutEditMode() },
                 onOpenSettings = { viewModel.setSettingsOpen(true) }
             )
 
@@ -436,11 +432,7 @@ fun SubPulseDspStudioScreen(
 
 @Composable
 private fun StudioTopHeaderBar(
-    activeProfile: UiWorkspaceProfile,
-    isLayoutEditMode: Boolean,
     primaryAccent: Color,
-    onSelectProfile: (UiWorkspaceProfile) -> Unit,
-    onToggleEditMode: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Row(
@@ -459,11 +451,11 @@ private fun StudioTopHeaderBar(
             }
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    text = "SUBPULSE DSP", color = StudioTextPrimary,
+                    text = "SUBPULSE", color = StudioTextPrimary,
                     fontFamily = SpaceGroteskFontFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp
                 )
                 Text(
-                    text = "AUTOMATIC DJ SET LEVEL MATCHING", color = StudioTextMuted,
+                    text = "LEVEL-MATCHED DJ PLAYER", color = StudioTextMuted,
                     fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp
                 )
             }

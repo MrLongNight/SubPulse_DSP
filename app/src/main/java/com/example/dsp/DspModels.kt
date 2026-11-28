@@ -22,12 +22,12 @@ enum class DspRackTab(val title: String) {
  * Modular UI elements that the user can freely show/hide, resize, and reorder via drag & drop.
  */
 enum class UiModuleId(val title: String, val subtitle: String) {
-    PRECISION_METER("Classic Level & Clip Meter", "Calibrated L/R dBFS Bargraph, 0 dB Clip & 5-Band Overload"),
-    VISUALIZER("Multi-Band Level & RTA Analyzer", "Classic 5-Band Level Meter, Calibrated RTA Spectrum & Clip Scope"),
-    TRANSPORT_PLAYER("DJ Set Transport Deck", "Seekbar, Play/Pause & -1m / -15s / +15s / +1m Jumps"),
-    QUICK_DSP_STRIP("DSP Signal Chain Strip", "Instant 1-Tap Bypass & Active Preset Overview"),
-    DSP_RACK("Mastering & EQ Rack", "Granular Loudness, Dynamic Auto-EQ & Parametric EQ"),
-    TRACK_LIBRARY("Audio & DJ-Set Crate", "Local Files, Folder Scanner & Position Memory")
+    PRECISION_METER("Output Meter", "Stereo output level and peak safety"),
+    VISUALIZER("Audio Analysis", "Detailed frequency and waveform analysis"),
+    TRANSPORT_PLAYER("Player", "Play, pause and seek through a DJ set"),
+    QUICK_DSP_STRIP("Sound Status", "Current sound processing status"),
+    DSP_RACK("Sound", "Automatic level control and optional tone settings"),
+    TRACK_LIBRARY("Track Library", "All local audio tracks")
 }
 
 /**
@@ -38,6 +38,15 @@ enum class UiModuleSize(val shortLabel: String, val displayName: String) {
     STANDARD("M", "Standard"),
     EXPANDED("L", "Expanded (HiFi)")
 }
+
+/** The everyday sound panel exposes only level control and the track library. */
+fun dspRackTabsFor(size: UiModuleSize): List<DspRackTab> =
+    if (size == UiModuleSize.COMPACT) {
+        listOf(DspRackTab.LOUDNESS, DspRackTab.LIBRARY)
+    } else {
+        DspRackTab.entries
+    }
+
 
 /**
  * Workspace complexity presets from Super Minimal to HiFi Nerd.
@@ -231,6 +240,13 @@ data class DynamicsState(
     }
 }
 
+enum class OutputMeterStatus {
+    HEADROOM_OK,
+    PEAK_PROTECTION_ACTIVE,
+    HIGH_PEAK_BEFORE_PROTECTION,
+    OUTPUT_ABOVE_ZERO
+}
+
 data class MeteringData(
     val peakLeftDb: Float = -60.0f,
     val peakRightDb: Float = -60.0f,
@@ -331,6 +347,13 @@ object DspMath {
 
     fun hasPreLimiterClipping(metering: MeteringData): Boolean =
         metering.preLimiterClipLeft || metering.preLimiterClipRight
+
+    fun outputMeterStatus(metering: MeteringData): OutputMeterStatus = when {
+        outputPeakDbfs(metering) >= 0.0f -> OutputMeterStatus.OUTPUT_ABOVE_ZERO
+        hasPreLimiterClipping(metering) -> OutputMeterStatus.HIGH_PEAK_BEFORE_PROTECTION
+        metering.limiterGainReductionDb < -0.1f -> OutputMeterStatus.PEAK_PROTECTION_ACTIVE
+        else -> OutputMeterStatus.HEADROOM_OK
+    }
 
     fun calculateAgcTargetGainDb(
         targetLoudnessDb: Double,

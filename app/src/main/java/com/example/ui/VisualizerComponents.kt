@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dsp.AutoEqState
 import com.example.dsp.DspRackTab
 import com.example.dsp.DspMath
+import com.example.dsp.OutputMeterStatus
 import com.example.dsp.DynamicsState
 import com.example.dsp.MeteringData
 import com.example.dsp.StaticEqState
@@ -280,11 +281,15 @@ private fun StandardMeterBridge(
     metering: MeteringData,
     primaryAccent: Color
 ) {
-    val inputClipping = DspMath.hasPreLimiterClipping(metering)
-    val statusText = if (inputClipping) {
-        "INPUT CLIPPING BEFORE LIMITER"
-    } else {
-        "NO INPUT CLIPPING DETECTED"
+    val (statusText, statusColor, statusBackground) = when (DspMath.outputMeterStatus(metering)) {
+        OutputMeterStatus.OUTPUT_ABOVE_ZERO ->
+            Triple("OUTPUT ABOVE 0 dBFS", Color(0xFFFF6B60), Color(0x33FF3B30))
+        OutputMeterStatus.HIGH_PEAK_BEFORE_PROTECTION ->
+            Triple("HIGH PEAK BEFORE PROTECTION", StudioAmber, Color(0x33FFB020))
+        OutputMeterStatus.PEAK_PROTECTION_ACTIVE ->
+            Triple("PEAK PROTECTION ACTIVE", StudioAmber, Color(0x33FFB020))
+        OutputMeterStatus.HEADROOM_OK ->
+            Triple("HEADROOM OK", StudioGreenMeter, StudioSurfaceElevated)
     }
 
     Column(
@@ -305,7 +310,7 @@ private fun StandardMeterBridge(
                     fontSize = 12.sp
                 )
                 Text(
-                    text = "After the limiter · dBFS",
+                    text = "After peak protection · dBFS",
                     color = StudioTextMuted,
                     fontFamily = PlusJakartaFontFamily,
                     fontSize = 10.sp
@@ -314,13 +319,13 @@ private fun StandardMeterBridge(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (inputClipping) Color(0x33FF3B30) else StudioSurfaceElevated)
+                    .background(statusBackground)
                     .padding(horizontal = 8.dp, vertical = 5.dp)
                     .testTag("overload_diagnosis_banner")
             ) {
                 Text(
                     text = statusText,
-                    color = if (inputClipping) Color(0xFFFF6B60) else StudioGreenMeter,
+                    color = statusColor,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 8.sp,
@@ -345,7 +350,7 @@ private fun StandardMeterBridge(
         OutputMeterRuler()
 
         Text(
-            text = "Bar fill = average level · marker = held output peak",
+            text = "Fill: average · marker: highest recent output peak",
             color = StudioTextMuted,
             fontFamily = PlusJakartaFontFamily,
             fontSize = 9.sp
@@ -357,7 +362,7 @@ private fun StandardMeterBridge(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("AUTOMATIC LEVEL", color = StudioTextMuted, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp)
+                Text("AUTO VOLUME ADJUSTMENT", color = StudioTextMuted, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp)
                 Text(
                     text = String.format(Locale.US, "%+.1f dB", metering.currentAgcGainDb),
                     color = primaryAccent,
@@ -371,7 +376,7 @@ private fun StandardMeterBridge(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text("LIMITER REDUCTION", color = StudioTextMuted, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp)
+                Text("PEAK PROTECTION", color = StudioTextMuted, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp)
                 Text(
                     text = if (abs(metering.limiterGainReductionDb) < 0.1f) {
                         "Idle"
@@ -418,10 +423,9 @@ private fun OutputMeterChannelRow(
             val w = size.width
             val h = size.height
             val minus12 = w * outputLevelFraction(-12f)
-            val minus6 = w * outputLevelFraction(-6f)
             val minus3 = w * outputLevelFraction(-3f)
             drawRect(StudioGreenMeter.copy(alpha = 0.10f), Offset.Zero, Size(minus12, h))
-            drawRect(StudioAmber.copy(alpha = 0.10f), Offset(minus12, 0f), Size(minus6 - minus12, h))
+            drawRect(StudioAmber.copy(alpha = 0.10f), Offset(minus12, 0f), Size(minus3 - minus12, h))
             drawRect(Color(0xFFFF3B30).copy(alpha = 0.10f), Offset(minus3, 0f), Size(w - minus3, h))
             for (db in floatArrayOf(-48f, -36f, -24f, -18f, -12f, -6f)) {
                 val x = w * outputLevelFraction(db)
@@ -435,7 +439,7 @@ private fun OutputMeterChannelRow(
                         colorStops = arrayOf(
                             0.0f to StudioGreenMeter,
                             outputLevelFraction(-12f) to StudioGreenMeter,
-                            outputLevelFraction(-6f) to StudioAmber,
+                            outputLevelFraction(-3f) to StudioAmber,
                             1.0f to Color(0xFFFF3B30)
                         ),
                         startX = 0f,
@@ -447,7 +451,7 @@ private fun OutputMeterChannelRow(
             }
             val peakX = (w * outputLevelFraction(peakDb)).coerceIn(0f, w)
             drawLine(
-                color = Color.White,
+                color = if (peakDb >= 0.0f) Color(0xFFFF3B30) else Color.White,
                 start = Offset(peakX, 0f),
                 end = Offset(peakX, h),
                 strokeWidth = 2.2f,
@@ -460,16 +464,16 @@ private fun OutputMeterChannelRow(
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
-                text = String.format(Locale.US, "PK %5.1f dBFS", peakDb),
+                text = String.format(Locale.US, "PEAK %6.2f dBFS", peakDb),
                 color = StudioTextPrimary,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 9.sp,
+                fontSize = 8.sp,
                 maxLines = 1,
                 softWrap = false
             )
             Text(
-                text = String.format(Locale.US, "RMS %5.1f dBFS", rmsDb),
+                text = String.format(Locale.US, "RMS %6.2f dBFS", rmsDb),
                 color = StudioTextMuted,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 8.sp,

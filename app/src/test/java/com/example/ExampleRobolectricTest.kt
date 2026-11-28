@@ -11,6 +11,10 @@ import com.example.dsp.AutoEqState
 import com.example.dsp.BiquadFilter
 import com.example.dsp.CustomDspAudioProcessor
 import com.example.dsp.DspMath
+import com.example.dsp.DspRackTab
+import com.example.dsp.OutputMeterStatus
+import com.example.dsp.dspRackTabsFor
+import com.example.dsp.dspRackTabsFor
 import com.example.dsp.DynamicsState
 import com.example.dsp.StaticEqState
 import com.example.dsp.UiModuleId
@@ -222,6 +226,48 @@ class ExampleRobolectricTest {
         assertEquals(customOrder.map { it.id }, restored.map { it.id })
         assertEquals(UiModuleSize.COMPACT, restored.first().size)
         assertFalse(restored.first().visible)
+    }
+
+    @Test
+    fun `compact sound controls expose only level and tracks destinations`() {
+        assertEquals(
+            listOf(com.example.dsp.DspRackTab.LOUDNESS, com.example.dsp.DspRackTab.LIBRARY),
+            dspRackTabsFor(UiModuleSize.COMPACT)
+        )
+        assertEquals(
+            com.example.dsp.DspRackTab.entries,
+            dspRackTabsFor(UiModuleSize.STANDARD)
+        )
+    }
+
+    @Test
+    fun `compact sound controls expose only level and tracks destinations`() {
+        assertEquals(
+            listOf(DspRackTab.LOUDNESS, DspRackTab.LIBRARY),
+            dspRackTabsFor(UiModuleSize.COMPACT)
+        )
+        assertEquals(DspRackTab.entries, dspRackTabsFor(UiModuleSize.STANDARD))
+    }
+
+    @Test
+    fun `output meter status distinguishes safe output from limiter activity and overload`() {
+        val safe = com.example.dsp.MeteringData(
+            peakLeftDb = -5.0f,
+            peakRightDb = -6.0f
+        )
+        assertEquals(OutputMeterStatus.HEADROOM_OK, DspMath.outputMeterStatus(safe))
+        assertEquals(
+            OutputMeterStatus.PEAK_PROTECTION_ACTIVE,
+            DspMath.outputMeterStatus(safe.copy(limiterGainReductionDb = -1.2f))
+        )
+        assertEquals(
+            OutputMeterStatus.HIGH_PEAK_BEFORE_PROTECTION,
+            DspMath.outputMeterStatus(safe.copy(preLimiterClipLeft = true))
+        )
+        assertEquals(
+            OutputMeterStatus.OUTPUT_ABOVE_ZERO,
+            DspMath.outputMeterStatus(safe.copy(peakRightDb = 0.0f))
+        )
     }
 
     @Test
