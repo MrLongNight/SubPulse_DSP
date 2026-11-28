@@ -435,6 +435,10 @@ fun SubPulseDspStudioScreen(
             }
         }
     }
+
+    if (showHeadphoneCalibration) {
+        HeadphoneCalibrationDialog(onDismiss = { showHeadphoneCalibration = false })
+    }
 }
 
 @Composable
