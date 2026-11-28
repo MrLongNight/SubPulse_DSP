@@ -91,6 +91,30 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `nubia Z2462N receives only a modest three decibel AGC loudness compensation`() {
+        assertEquals(
+            3.0f,
+            DspMath.deviceLoudnessCompensationDb("nubia", "nubia", "Z2462N"),
+            0.001f
+        )
+        assertEquals(
+            3.0f,
+            DspMath.deviceLoudnessCompensationDb("unknown", "NUBIA", "Z2462N"),
+            0.001f
+        )
+        assertEquals(
+            0.0f,
+            DspMath.deviceLoudnessCompensationDb("Samsung", "Samsung", "Z2462N"),
+            0.001f
+        )
+        assertEquals(
+            0.0f,
+            DspMath.deviceLoudnessCompensationDb("nubia", "nubia", "NX729J"),
+            0.001f
+        )
+    }
+
+    @Test
     fun `AGC target gain respects peak headroom before boost and cut limits`() {
         val quietTrackGain = DspMath.calculateAgcTargetGainDb(
             targetLoudnessDb = -14.5,
