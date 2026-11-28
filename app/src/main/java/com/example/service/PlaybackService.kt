@@ -95,6 +95,12 @@ object DspEngineHolder {
         globalLoudnessEnhancer = null
     }
 
+    @Synchronized
+    fun clearOutputCompensation() {
+        releaseGlobalLoudnessEnhancer()
+        processor.setDeviceLoudnessCompensationDb(0.0f)
+    }
+
     @Volatile
     private var sharedPlayer: ExoPlayer? = null
 
@@ -446,7 +452,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         audioManager.unregisterAudioDeviceCallback(outputDeviceCallback)
-        DspEngineHolder.updateOutputRoute(this)
+        DspEngineHolder.clearOutputCompensation()
         DspEngineHolder.releaseMediaSession(mediaSession)
         mediaSession = null
         super.onDestroy()
