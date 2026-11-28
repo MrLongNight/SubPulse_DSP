@@ -97,12 +97,12 @@ fun HeadphoneCalibrationDialog(onDismiss: () -> Unit) {
 private class CalibrationTonePlayer {
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var track: AudioTrack? = null
-    @Volatile private var stopRequested = false
+    @Volatile private var generation = 0
 
     fun play(gainDb: Int) {
-        stop()
-        stopRequested = false
+        val request = synchronized(this) { ++generation }
         executor.execute {
+            if (request != generation) return@execute
             val sampleRate = 48_000
             val frames = sampleRate * 2
             val amplitude = (0.0631 * Math.pow(10.0, gainDb / 20.0)).coerceAtMost(0.18)
@@ -137,11 +137,16 @@ private class CalibrationTonePlayer {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
             track = audioTrack
+            if (request != generation) {
+                track = null
+                audioTrack.release()
+                return@execute
+            }
             try {
                 audioTrack.write(pcm, 0, pcm.size)
                 audioTrack.play()
                 var elapsedMs = 0
-                while (elapsedMs < 2_100 && !stopRequested) {
+                while (elapsedMs < 2_100 && request == generation) {
                     Thread.sleep(50)
                     elapsedMs += 50
                 }
@@ -155,7 +160,7 @@ private class CalibrationTonePlayer {
     }
 
     fun stop() {
-        stopRequested = true
+        synchronized(this) { generation++ }
         val active = track
         try {
             active?.pause()
