@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,6 +69,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -174,6 +176,7 @@ fun SubPulseDspStudioScreen(
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val isAnalyzingSet by viewModel.isAnalyzingSet.collectAsStateWithLifecycle()
     val setNormalizationIntensity by viewModel.setNormalizationIntensity.collectAsStateWithLifecycle()
+    val currentSetAnalysis by viewModel.currentSetAnalysis.collectAsStateWithLifecycle()
     val currentPositionMs by viewModel.currentPositionMs.collectAsStateWithLifecycle()
     val durationMs by viewModel.durationMs.collectAsStateWithLifecycle()
     val isUiActive by viewModel.isUiActive.collectAsStateWithLifecycle()
@@ -355,6 +358,7 @@ fun SubPulseDspStudioScreen(
                                 durationMs = durationMs,
                                 displaySize = moduleConfig.size,
                                 primaryAccent = primaryAccent,
+                                setWaveform = currentSetAnalysis?.waveform,
                                 onSeekTo = { viewModel.seekToPosition(it) },
                                 onSeekRelative = { viewModel.seekRelative(it) },
                                 onTogglePlayPause = { viewModel.togglePlayPause() },
@@ -796,6 +800,7 @@ private fun DjTransportModule(
     durationMs: Long,
     displaySize: UiModuleSize,
     primaryAccent: Color,
+    setWaveform: FloatArray?,
     onSeekTo: (Long) -> Unit,
     onSeekRelative: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -878,6 +883,26 @@ private fun DjTransportModule(
                     fontSize = if (displaySize == UiModuleSize.EXPANDED) 13.sp else 11.sp,
                     modifier = Modifier.testTag("transport_timestamp")
                 )
+            }
+
+            if (setWaveform != null && setWaveform.isNotEmpty()) {
+                Canvas(
+                    modifier = Modifier.fillMaxWidth().height(28.dp).testTag("set_overview_waveform")
+                ) {
+                    val centerY = size.height / 2f
+                    val step = size.width / setWaveform.size
+                    val stroke = (step * 0.65f).coerceAtLeast(1f)
+                    setWaveform.forEachIndexed { index, peak ->
+                        val halfHeight = (peak.coerceIn(0f, 1f) * centerY).coerceAtLeast(1f)
+                        val x = (index + 0.5f) * step
+                        drawLine(
+                            color = primaryAccent.copy(alpha = 0.85f),
+                            start = Offset(x, centerY - halfHeight),
+                            end = Offset(x, centerY + halfHeight),
+                            strokeWidth = stroke
+                        )
+                    }
+                }
             }
 
             val safeMax = durationMs.coerceAtLeast(1L).toFloat()
