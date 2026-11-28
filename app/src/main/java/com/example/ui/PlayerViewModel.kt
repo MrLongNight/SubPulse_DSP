@@ -122,7 +122,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var meteringCollectorJob: Job? = null
     private var positionTickerJob: Job? = null
     private var setAnalysisJob: Job? = null
-    private var playRequestId: Long = 0L
+    @Volatile private var playRequestId: Long = 0L
     private val analyzedSetResults = ConcurrentHashMap<String, SetAnalysisResult>()
     private val _currentSetAnalysis = MutableStateFlow<SetAnalysisResult?>(null)
     val currentSetAnalysis: StateFlow<SetAnalysisResult?> = _currentSetAnalysis.asStateFlow()
@@ -799,7 +799,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 SetAudioFileAnalyzer.analyze(
                     context = appContext,
                     uri = Uri.parse(track.uriString),
-                    intensity = selectedIntensity
+                    intensity = selectedIntensity,
+                    shouldCancel = { requestId != playRequestId }
                 )
             }?.also { analyzedSetResults[analysisKey] = it }
 
