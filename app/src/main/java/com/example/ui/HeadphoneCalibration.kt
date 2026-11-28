@@ -97,9 +97,11 @@ fun HeadphoneCalibrationDialog(onDismiss: () -> Unit) {
 private class CalibrationTonePlayer {
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var track: AudioTrack? = null
+    @Volatile private var stopRequested = false
 
     fun play(gainDb: Int) {
         stop()
+        stopRequested = false
         executor.execute {
             val sampleRate = 48_000
             val frames = sampleRate * 2
@@ -138,7 +140,11 @@ private class CalibrationTonePlayer {
             try {
                 audioTrack.write(pcm, 0, pcm.size)
                 audioTrack.play()
-                Thread.sleep(2_100)
+                var elapsedMs = 0
+                while (elapsedMs < 2_100 && !stopRequested) {
+                    Thread.sleep(50)
+                    elapsedMs += 50
+                }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } finally {
@@ -149,12 +155,11 @@ private class CalibrationTonePlayer {
     }
 
     fun stop() {
+        stopRequested = true
         val active = track
-        track = null
         try {
             active?.pause()
             active?.flush()
-            active?.release()
         } catch (_: IllegalStateException) {
             // Track may have completed and released on the playback worker.
         }
