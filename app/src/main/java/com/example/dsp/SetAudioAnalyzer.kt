@@ -76,8 +76,8 @@ class SetAudioAnalyzer(
     }
 
     fun finish(intensity: SetNormalizationIntensity): SetAnalysisResult {
-        check(processedFrames == totalFrames) { "Analyze the complete set before calculating its fixed gain" }
-        val rms = if (sampleCount == 0L) 0.0 else sqrt(sumSquares / sampleCount)
+        check(processedFrames > 0L && sampleCount > 0L) { "No decoded audio frames were analyzed" }
+        val rms = sqrt(sumSquares / sampleCount)
         val rmsDb = amplitudeToDbfs(rms)
         val peakDb = amplitudeToDbfs(peak)
         val loudnessGain = intensity.targetRmsDbfs - rmsDb
