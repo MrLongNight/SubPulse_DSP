@@ -81,7 +81,7 @@ data class UiWorkspaceState(
     companion object {
         fun presetModulesFor(profile: UiWorkspaceProfile): List<UiModuleConfig> = when (profile) {
             UiWorkspaceProfile.SUPER_MINIMAL -> listOf(
-                UiModuleConfig(UiModuleId.TRANSPORT_PLAYER, visible = true, size = UiModuleSize.STANDARD),
+                UiModuleConfig(UiModuleId.TRANSPORT_PLAYER, visible = true, size = UiModuleSize.COMPACT),
                 UiModuleConfig(UiModuleId.PRECISION_METER, visible = true, size = UiModuleSize.STANDARD),
                 UiModuleConfig(UiModuleId.DSP_RACK, visible = true, size = UiModuleSize.COMPACT),
                 UiModuleConfig(UiModuleId.TRACK_LIBRARY, visible = false, size = UiModuleSize.EXPANDED),
