@@ -632,9 +632,14 @@ class ExampleRobolectricTest {
         processor.configure(AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
 
         val input = ByteBuffer.allocateDirect(4096 * 4).order(ByteOrder.nativeOrder())
-        repeat(4096) {
-            input.putShort(3277)
-            input.putShort(3277)
+        var inputSumSquares = 0.0
+        repeat(4096) { frame ->
+            val sample = (0.1 * sin(2.0 * PI * 1000.0 * frame / 48000.0))
+            val quantized = (sample * 32767.0).toInt().toShort()
+            input.putShort(quantized)
+            input.putShort(quantized)
+            val normalized = quantized.toDouble() / 32768.0
+            inputSumSquares += normalized * normalized * 2.0
         }
         input.flip()
 
@@ -648,8 +653,10 @@ class ExampleRobolectricTest {
             count++
         }
 
+        val inputRms = sqrt(inputSumSquares / (4096.0 * 2.0))
         val outputRms = sqrt(sumSquares / count)
-        assertTrue("Fixed +6 dB gain should approximately double a 0.1 input", outputRms in 0.18..0.22)
+        val measuredGain = outputRms / inputRms
+        assertTrue("Fixed +6 dB gain should apply a constant ~1.995x amplitude factor", measuredGain in 1.90..2.08)
     }
 
 }
