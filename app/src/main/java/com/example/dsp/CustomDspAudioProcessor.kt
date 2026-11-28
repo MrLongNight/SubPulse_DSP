@@ -107,6 +107,7 @@ class CustomDspAudioProcessor(
     private var agcWarmupSamples: Int = 0
     private var agcFastPeakEnv: Double = 0.0
     private var currentAgcGainDb: Double = 0.0
+    @Volatile private var deviceLoudnessCompensationDb: Double = 0.0
     private var isAgcFrozenState: Boolean = false
 
     // --- Stage 4: True-Stereo Lookahead Brickwall Limiter (Linear Envelope Soft-Knee + Sub-Bass Hold) ---
@@ -211,6 +212,11 @@ class CustomDspAudioProcessor(
             logBandStartBin[b] = bin0
             logBandEndBin[b] = bin1
         }
+    }
+
+    /** Set by the playback host for a narrowly targeted device compensation. */
+    fun setDeviceLoudnessCompensationDb(value: Float) {
+        deviceLoudnessCompensationDb = value.coerceIn(0.0f, 4.5f).toDouble()
     }
 
     fun updateAutoEqState(state: AutoEqState) {
@@ -625,7 +631,7 @@ class CustomDspAudioProcessor(
                     } else {
                         isAgcFrozenState = false
                         val targetAgcDb = DspMath.calculateAgcTargetGainDb(
-                            targetLoudnessDb = dyn.targetLoudnessDb.toDouble(),
+                            targetLoudnessDb = dyn.targetLoudnessDb.toDouble() + deviceLoudnessCompensationDb,
                             measuredLoudnessDb = effectiveLoudnessDb,
                             maxHeadroomSafeGainDb = maxHeadroomSafeGainDb,
                             maxBoostDb = dyn.maxBoostDb.toDouble(),
