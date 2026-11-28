@@ -231,18 +231,6 @@ class ExampleRobolectricTest {
     @Test
     fun `compact sound controls expose only level and tracks destinations`() {
         assertEquals(
-            listOf(com.example.dsp.DspRackTab.LOUDNESS, com.example.dsp.DspRackTab.LIBRARY),
-            dspRackTabsFor(UiModuleSize.COMPACT)
-        )
-        assertEquals(
-            com.example.dsp.DspRackTab.entries,
-            dspRackTabsFor(UiModuleSize.STANDARD)
-        )
-    }
-
-    @Test
-    fun `compact sound controls expose only level and tracks destinations`() {
-        assertEquals(
             listOf(DspRackTab.LOUDNESS, DspRackTab.LIBRARY),
             dspRackTabsFor(UiModuleSize.COMPACT)
         )
