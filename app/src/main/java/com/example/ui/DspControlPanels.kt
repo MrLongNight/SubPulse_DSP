@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1095,15 +1098,20 @@ private fun LibraryContentList(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             if (visibleTracks.isEmpty()) {
-                Text(
-                    text = if (tracks.isEmpty()) "No audio tracks found. Allow audio access or select a folder." else "No visible tracks.",
-                    color = StudioTextMuted, fontFamily = PlusJakartaFontFamily, fontSize = 12.sp,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
+                item(key = "empty-library") {
+                    Text(
+                        text = if (tracks.isEmpty()) "No audio tracks found. Allow audio access or select a folder." else "No visible tracks.",
+                        color = StudioTextMuted, fontFamily = PlusJakartaFontFamily, fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                }
             }
-            visibleTracks.forEach { track ->
+            items(items = visibleTracks, key = { it.uriString }) { track ->
                 val isCurrent = track.uriString == currentTrack?.uriString
                 val isHidden = track.uriString in hiddenTrackIds
                 Row(
