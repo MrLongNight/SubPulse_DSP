@@ -59,6 +59,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -140,6 +141,7 @@ fun SubPulseDspStudioScreen(
     viewModel: PlayerViewModel
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
+    var showHeadphoneCalibration by remember { mutableStateOf(false) }
 
     // Strict Sleep-Optimization: Pause FFT, metering flows & Canvas redraws on ON_STOP
     DisposableEffect(lifecycleOwner) {
@@ -233,6 +235,10 @@ fun SubPulseDspStudioScreen(
         }
     }
 
+    if (showHeadphoneCalibration) {
+        HeadphoneCalibrationDialog(onDismiss = { showHeadphoneCalibration = false })
+    }
+
     if (isSettingsOpen) {
         WorkspaceSettingsDialog(
             workspaceState = workspaceState,
@@ -272,7 +278,8 @@ fun SubPulseDspStudioScreen(
         ) {
             StudioTopHeaderBar(
                 primaryAccent = primaryAccent,
-                onOpenSettings = { viewModel.setSettingsOpen(true) }
+                onOpenSettings = { viewModel.setSettingsOpen(true) },
+                onOpenHeadphoneTest = { showHeadphoneCalibration = true }
             )
 
             val visibleModules = remember(workspaceState.modules) {
@@ -433,7 +440,8 @@ fun SubPulseDspStudioScreen(
 @Composable
 private fun StudioTopHeaderBar(
     primaryAccent: Color,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenHeadphoneTest: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -459,6 +467,10 @@ private fun StudioTopHeaderBar(
                     fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp
                 )
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onOpenHeadphoneTest, modifier = Modifier.testTag("btn_headphone_calibration")) {
+            Text("AUDIO-TEST", color = StudioTextPrimary, fontSize = 10.sp)
         }
         IconButton(
             onClick = onOpenSettings,
