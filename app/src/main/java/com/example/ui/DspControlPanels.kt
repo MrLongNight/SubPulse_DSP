@@ -189,7 +189,7 @@ fun DspRackSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 visibleTabs.forEach { tab ->
-                    val isSelected = tab == selectedTab
+                    val isSelected = tab == activeTab
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -261,8 +261,118 @@ fun DspRackSection(
                         onToggleTrackVisibility = onToggleTrackVisibility
                     )
                 }
+
+                // Keep advanced tone controls available in Minimal without adding more main tabs.
+                if (isCompactMode && activeTab == DspRackTab.LOUDNESS) {
+                    var showMoreSoundOptions by remember(displaySize) { mutableStateOf(false) }
+                    var showAutoEqOptions by remember(displaySize) { mutableStateOf(false) }
+                    var showToneEqOptions by remember(displaySize) { mutableStateOf(false) }
+
+                    HorizontalDivider(color = StudioBorderSubtle)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showMoreSoundOptions = !showMoreSoundOptions }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "MORE SOUND OPTIONS",
+                                color = primaryAccent,
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = "Auto EQ and tone adjustment",
+                                color = StudioTextMuted,
+                                fontFamily = PlusJakartaFontFamily,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showMoreSoundOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (showMoreSoundOptions) "Hide sound options" else "Show sound options",
+                            tint = primaryAccent
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showMoreSoundOptions) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CompactSoundOptionToggle(
+                                title = "AUTO EQ",
+                                expanded = showAutoEqOptions,
+                                onClick = { showAutoEqOptions = !showAutoEqOptions }
+                            )
+                            AnimatedVisibility(visible = showAutoEqOptions) {
+                                AutoEqControlPanel(
+                                    state = autoEqState,
+                                    meteringFlow = meteringFlow,
+                                    isCompactMode = true,
+                                    forceExpandAll = alwaysExpandExpert,
+                                    primaryAccent = primaryAccent,
+                                    onToggleEnabled = onToggleAutoEq,
+                                    onSelectPreset = onAutoEqPreset,
+                                    onUpdateBandOffset = onUpdateAutoEqBandOffset,
+                                    onUpdateParams = onUpdateAutoEqParams
+                                )
+                            }
+
+                            CompactSoundOptionToggle(
+                                title = "TONE EQ",
+                                expanded = showToneEqOptions,
+                                onClick = { showToneEqOptions = !showToneEqOptions }
+                            )
+                            AnimatedVisibility(visible = showToneEqOptions) {
+                                StaticEqControlPanel(
+                                    state = staticEqState,
+                                    isCompactMode = true,
+                                    forceExpandAll = alwaysExpandExpert,
+                                    primaryAccent = primaryAccent,
+                                    onToggleEnabled = onToggleStaticEq,
+                                    onSelectPreset = onStaticEqPreset,
+                                    onUpdateBand = onUpdateStaticEqBand
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactSoundOptionToggle(
+    title: String,
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioSurfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = StudioTextPrimary,
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = if (expanded) "Hide $title" else "Show $title",
+            tint = StudioTextSecondary
+        )
     }
 }
 
