@@ -198,6 +198,80 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `minimal player module uses compact density by default`() {
+        val minimal = UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.SUPER_MINIMAL)
+        assertEquals(
+            UiModuleSize.COMPACT,
+            minimal.find { it.id == UiModuleId.TRANSPORT_PLAYER }!!.size
+        )
+    }
+
+    @Test
+    fun `queueInput leaves oversized input for a second bounded processing call`() {
+        val processor = CustomDspAudioProcessor(outputFloatPcm = true)
+        processor.configure(AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+        val frameCount = 70_000
+        val input = ByteBuffer.allocateDirect(frameCount * 4).order(ByteOrder.nativeOrder())
+        repeat(frameCount) {
+            input.putShort(0)
+            input.putShort(0)
+        }
+        input.flip()
+
+        processor.queueInput(input)
+        val firstOutput = processor.getOutput()
+        assertTrue("The fixed output buffer must leave oversized input for another call", input.hasRemaining())
+        assertEquals(65_536 * 8, firstOutput.remaining())
+        firstOutput.position(firstOutput.limit())
+
+        processor.queueInput(input)
+        val secondOutput = processor.getOutput()
+        assertFalse("The second processing call should consume the remaining input", input.hasRemaining())
+        assertEquals((70_000 - 65_536) * 8, secondOutput.remaining())
+    }
+
+    @Test
+    fun `lookahead limiter outputs the delayed tail when the stream ends`() {
+        val processor = CustomDspAudioProcessor(outputFloatPcm = false)
+        processor.updateDynamicsState(
+            DynamicsState(
+                enabled = true,
+                agcEnabled = false,
+                limiterEnabled = true,
+                limiterLookaheadMs = 4.0f,
+                ceilingDb = -1.0f
+            )
+        )
+        processor.configure(AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+
+        val frameCount = 64
+        val input = ByteBuffer.allocateDirect(frameCount * 4).order(ByteOrder.nativeOrder())
+        repeat(frameCount) { index ->
+            val sample = (sin(2.0 * PI * 440.0 * index / 48000.0) * 8_000.0).toInt().toShort()
+            input.putShort(sample)
+            input.putShort(sample)
+        }
+        input.flip()
+
+        processor.queueInput(input)
+        val leadingOutput = processor.getOutput()
+        assertEquals(frameCount * 4, leadingOutput.remaining())
+        leadingOutput.position(leadingOutput.limit())
+
+        processor.queueEndOfStream()
+        assertFalse("Buffered lookahead samples must keep the processor alive until drained", processor.isEnded())
+
+        val tailOutput = processor.getOutput()
+        assertEquals("The delayed tail must contain every buffered stereo frame", frameCount * 4, tailOutput.remaining())
+        var tailPeak = 0
+        while (tailOutput.remaining() >= 2) {
+            tailPeak = maxOf(tailPeak, kotlin.math.abs(tailOutput.short.toInt()))
+        }
+        assertTrue("The flushed tail must contain the final audio samples", tailPeak > 0)
+        assertTrue("The processor ends only after the tail has been made available", processor.isEnded())
+    }
+
+    @Test
     fun `modular workspace profiles and drag drop serialization preserve order size and visibility`() {
         val minimal = UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.SUPER_MINIMAL)
         val hifi = UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.HIFI_NERD)
