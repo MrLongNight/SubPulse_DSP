@@ -51,8 +51,9 @@ object DspEngineHolder {
                 AudioDeviceInfo.TYPE_BLE_HEADSET -> true
                 AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> {
                     val name = device.productName.toString().lowercase()
-                    listOf("headphone", "headset", "earbud", "earphone", "buds", "airpod", "jbl", "in-ear")
-                        .any(name::contains)
+                    name.isNotBlank() &&
+                        listOf("speaker", "soundbar", "partybox", "boombox", "homepod", "echo")
+                            .none(name::contains)
                 }
                 else -> false
             }
