@@ -28,6 +28,7 @@ import com.example.dsp.DynamicsState
 import com.example.dsp.MeteringData
 import com.example.dsp.StaticEqState
 import com.example.dsp.SetAudioFileAnalyzer
+import com.example.dsp.SetAnalysisResult
 import com.example.dsp.SetNormalizationIntensity
 import com.example.dsp.StudioAccentTheme
 import com.example.dsp.UiModuleId
@@ -122,7 +123,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var positionTickerJob: Job? = null
     private var setAnalysisJob: Job? = null
     private var playRequestId: Long = 0L
-    private val analyzedSetGainDb = ConcurrentHashMap<String, Float>()
+    private val analyzedSetResults = ConcurrentHashMap<String, SetAnalysisResult>()
+    private val _currentSetAnalysis = MutableStateFlow<SetAnalysisResult?>(null)
+    val currentSetAnalysis: StateFlow<SetAnalysisResult?> = _currentSetAnalysis.asStateFlow()
     private val libraryMutationMutex = Mutex()
     private val _isAnalyzingSet = MutableStateFlow(false)
     val isAnalyzingSet: StateFlow<Boolean> = _isAnalyzingSet.asStateFlow()
@@ -135,7 +138,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             SetNormalizationIntensity.MID -> SetNormalizationIntensity.EXTREME
             SetNormalizationIntensity.EXTREME -> SetNormalizationIntensity.SOFT
         }
-        analyzedSetGainDb.clear()
+        analyzedSetResults.clear()
     }
     @Volatile
     private var pendingPlayOnInit: Boolean = false
@@ -768,6 +771,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         DeveloperDiagnostics.record("player", "load track durationMs=" + track.durationMs + ", autoPlay=" + autoPlay)
         _currentTrack.value = track.copy(lastPositionMs = startPos)
+        _currentSetAnalysis.value = null
         _currentPositionMs.value = startPos
         _durationMs.value = track.durationMs
 
@@ -790,16 +794,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _isAnalyzingSet.value = true
         dspProcessor.setFixedSetGainDb(null)
         setAnalysisJob = viewModelScope.launch {
-            val fixedGainDb = analyzedSetGainDb[track.uriString] ?: withContext(Dispatchers.IO) {
+            val analysisKey = "${track.uriString}#${selectedIntensity.name}"
+            val analysisResult = analyzedSetResults[analysisKey] ?: withContext(Dispatchers.IO) {
                 SetAudioFileAnalyzer.analyze(
                     context = appContext,
                     uri = Uri.parse(track.uriString),
                     intensity = selectedIntensity
-                )?.fixedGainDb
-            }?.also { analyzedSetGainDb[track.uriString] = it }
+                )
+            }?.also { analyzedSetResults[analysisKey] = it }
 
             if (requestId != playRequestId) return@launch
-            dspProcessor.setFixedSetGainDb(fixedGainDb)
+            _currentSetAnalysis.value = analysisResult
+            dspProcessor.setFixedSetGainDb(analysisResult?.fixedGainDb)
             _isAnalyzingSet.value = false
             player.volume = 1.0f
             player.setMediaItem(item, startPos)
