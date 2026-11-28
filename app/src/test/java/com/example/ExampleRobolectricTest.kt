@@ -556,5 +556,54 @@ class ExampleRobolectricTest {
         assertTrue("Second KEYCODE_HEADSETHOOK should be handled", handledPause)
         assertFalse("Player playWhenReady should become false after second headset button press", player.playWhenReady)
     }
-}
 
+    @Test
+    fun `set analysis calculates one fixed gain for the complete continuous set`() {
+        val analyzer = SetAudioAnalyzer(totalFrames = 48_000L)
+        val samples = FloatArray(48_000 * 2) { 0.1f }
+        analyzer.addPcm(samples, channelCount = 2)
+
+        val result = analyzer.finish(SetNormalizationIntensity.MID)
+
+        assertEquals(128, result.waveform.size)
+        assertEquals(0.1f, result.waveform.first(), 0.001f)
+        assertEquals(0.1f, result.waveform.last(), 0.001f)
+        assertEquals(-20.0f, result.rmsDbfs, 0.02f)
+        assertEquals(-20.0f, result.peakDbfs, 0.02f)
+        assertEquals(6.0f, result.fixedGainDb, 0.02f)
+        assertEquals(-14.0f, result.normalizedRmsDbfs, 0.02f)
+        assertEquals(-14.0f, result.normalizedPeakDbfs, 0.02f)
+    }
+
+    @Test
+    fun `set analysis limits fixed gain by the whole set peak ceiling`() {
+        val analyzer = SetAudioAnalyzer(totalFrames = 100L)
+        val samples = FloatArray(200) { 0.01f }
+        samples[80] = 0.95f
+        samples[81] = 0.95f
+        analyzer.addPcm(samples, channelCount = 2)
+
+        val result = analyzer.finish(SetNormalizationIntensity.EXTREME)
+
+        assertEquals(-1.0f, result.normalizedPeakDbfs, 0.02f)
+        assertTrue("The whole-set gain must respect the peak ceiling", result.fixedGainDb < 1.0f)
+    }
+
+    @Test
+    fun `set analysis intensity changes loudness target without changing peak safety`() {
+        fun analyze(intensity: SetNormalizationIntensity): SetAnalysisResult {
+            val analyzer = SetAudioAnalyzer(totalFrames = 1000L)
+            analyzer.addPcm(FloatArray(2000) { 0.05f }, channelCount = 2)
+            return analyzer.finish(intensity)
+        }
+
+        val soft = analyze(SetNormalizationIntensity.SOFT)
+        val mid = analyze(SetNormalizationIntensity.MID)
+        val extreme = analyze(SetNormalizationIntensity.EXTREME)
+
+        assertTrue(soft.fixedGainDb < mid.fixedGainDb)
+        assertTrue(mid.fixedGainDb < extreme.fixedGainDb)
+        assertTrue(extreme.normalizedPeakDbfs <= -1.0f + 0.02f)
+    }
+
+}
