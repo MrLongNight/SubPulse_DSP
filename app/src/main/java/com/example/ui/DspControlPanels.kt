@@ -526,10 +526,10 @@ private fun LoudnessControlPanel(
                 )
 
                 DspSliderRow(
-                    label = "AGC RMS Window",
+                    label = "AGC Programme Window",
                     valueText = String.format(Locale.US, "%4.1f s", state.rmsWindowSeconds),
                     value = state.rmsWindowSeconds,
-                    valueRange = 0.5f..5.0f,
+                    valueRange = 1.0f..12.0f,
                     accentColor = primaryAccent,
                     onValueChange = {
                         onUpdate(

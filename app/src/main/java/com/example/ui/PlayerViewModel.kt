@@ -569,7 +569,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 targetLoudnessDb = targetLoudnessDb.coerceIn(-24.0f, -6.0f),
                 maxBoostDb = maxBoostDb.coerceIn(0.0f, 18.0f),
                 maxCutDb = maxCutDb.coerceIn(-12.0f, 0.0f),
-                rmsWindowSeconds = rmsWindowSeconds.coerceIn(0.5f, 5.0f),
+                rmsWindowSeconds = rmsWindowSeconds.coerceIn(1.0f, 12.0f),
                 attackTimeMs = attackTimeMs.coerceIn(50.0f, 2000.0f),
                 releaseTimeMs = releaseTimeMs.coerceIn(500.0f, 8000.0f),
                 freezeThresholdDb = freezeThresholdDb.coerceIn(-60.0f, -20.0f),
