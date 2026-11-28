@@ -446,7 +446,10 @@ class CustomDspAudioProcessor(
         val agcFastOverloadAttackAlpha = 1.0 - exp(-1.0 / (sampleRateHz * 0.018)) // 18 ms anti-overdrive clamp on sudden drops
         val agcReleaseAlpha = 1.0 - exp(-1.0 / (sampleRateHz * (dyn.releaseTimeMs.toDouble().coerceIn(500.0, 8000.0) * 0.001)))
 
-        val ceilingDbDouble = dyn.ceilingDb.toDouble().coerceIn(-3.0, -0.05)
+        val configuredCeilingDb = dyn.ceilingDb.toDouble().coerceIn(-3.0, -0.05)
+        val ceilingDbDouble = if (fixedGainDbSnapshot != null) {
+            min(configuredCeilingDb, -1.0)
+        } else configuredCeilingDb
         val ceilingLin = 10.0.pow(ceilingDbDouble / 20.0)
         val kneeWidthDb = dyn.softKneeWidthDb.toDouble().coerceIn(0.0, 6.0)
         val kneeStartLin = 10.0.pow((ceilingDbDouble - kneeWidthDb) / 20.0)
@@ -597,7 +600,7 @@ class CustomDspAudioProcessor(
             sampleL *= fixedGainLinear
             sampleR *= fixedGainLinear
 
-            if (dyn.enabled) {
+            if (dyn.enabled || fixedGainDbSnapshot != null) {
                 sampleL *= preGainLinear
                 sampleR *= preGainLinear
 
@@ -679,7 +682,7 @@ class CustomDspAudioProcessor(
                 // =====================================================================
                 // STAGE 4: Soft-Knee & True-Stereo Lookahead Brickwall Limiter
                 // =====================================================================
-                if (dyn.limiterEnabled) {
+                if (dyn.limiterEnabled || fixedGainDbSnapshot != null) {
                     // Compute Soft-Knee + Brickwall gain reduction in the linear envelope domain
                     // PRIOR to lookahead delay so sub-bass sine waves are never wave-shaped into square waves
                     val incomingPeak = max(abs(sampleL), abs(sampleR))
