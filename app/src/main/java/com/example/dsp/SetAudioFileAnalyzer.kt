@@ -17,7 +17,8 @@ object SetAudioFileAnalyzer {
     fun analyze(
         context: Context,
         uri: Uri,
-        intensity: SetNormalizationIntensity = SetNormalizationIntensity.MID
+        intensity: SetNormalizationIntensity = SetNormalizationIntensity.MID,
+        shouldCancel: () -> Boolean = { Thread.currentThread().isInterrupted }
     ): SetAnalysisResult? {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
@@ -52,7 +53,7 @@ object SetAudioFileAnalyzer {
             var pcmEncoding = android.media.AudioFormat.ENCODING_PCM_16BIT
 
             while (!outputEnded) {
-                check(!Thread.currentThread().isInterrupted) { "Set analysis cancelled" }
+                check(!shouldCancel()) { "Set analysis cancelled" }
 
                 if (!inputEnded) {
                     val inputIndex = decoder.dequeueInputBuffer(10_000L)
