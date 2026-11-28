@@ -198,11 +198,13 @@ class ExampleRobolectricTest {
         val minimal = UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.SUPER_MINIMAL)
         val hifi = UiWorkspaceState.presetModulesFor(UiWorkspaceProfile.HIFI_NERD)
 
-        // Super Minimal keeps only player, precision meter, essential loudness controls and full library.
-        assertTrue(minimal.first().id == UiModuleId.TRANSPORT_PLAYER && minimal.first().visible)
-        assertTrue(minimal.find { it.id == UiModuleId.PRECISION_METER }!!.visible)
-        assertTrue(minimal.find { it.id == UiModuleId.DSP_RACK }!!.visible)
-        assertTrue(minimal.find { it.id == UiModuleId.TRACK_LIBRARY }!!.visible)
+        // Minimal home has only the player, one output meter and one entry point for sound tuning.
+        assertEquals(
+            setOf(UiModuleId.TRANSPORT_PLAYER, UiModuleId.PRECISION_METER, UiModuleId.DSP_RACK),
+            minimal.filter { it.visible }.map { it.id }.toSet()
+        )
+        assertEquals(UiModuleSize.COMPACT, minimal.find { it.id == UiModuleId.DSP_RACK }!!.size)
+        assertFalse(minimal.find { it.id == UiModuleId.TRACK_LIBRARY }!!.visible)
         assertFalse(minimal.find { it.id == UiModuleId.VISUALIZER }!!.visible)
         assertFalse(minimal.find { it.id == UiModuleId.QUICK_DSP_STRIP }!!.visible)
 
@@ -220,6 +222,25 @@ class ExampleRobolectricTest {
         assertEquals(customOrder.map { it.id }, restored.map { it.id })
         assertEquals(UiModuleSize.COMPACT, restored.first().size)
         assertFalse(restored.first().visible)
+    }
+
+    @Test
+    fun `output meter uses post limiter peaks and reports pre limiter clipping separately`() {
+        val metering = com.example.dsp.MeteringData(
+            peakLeftDb = -7.13f,
+            peakRightDb = -7.85f,
+            preLimiterPeakLeftDb = 1.8f,
+            preLimiterPeakRightDb = -0.5f,
+            preLimiterClipLeft = false,
+            preLimiterClipRight = false
+        )
+
+        assertEquals(-7.13f, DspMath.outputPeakDbfs(metering), 0.001f)
+        assertFalse(DspMath.hasPreLimiterClipping(metering))
+
+        val clippedInput = metering.copy(preLimiterClipRight = true)
+        assertEquals(-7.13f, DspMath.outputPeakDbfs(clippedInput), 0.001f)
+        assertTrue(DspMath.hasPreLimiterClipping(clippedInput))
     }
 
     @Test
