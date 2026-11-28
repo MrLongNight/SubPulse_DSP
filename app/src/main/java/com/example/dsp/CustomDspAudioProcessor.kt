@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
@@ -50,6 +51,7 @@ class CustomDspAudioProcessor(
         private const val NUM_STATIC_EQ_BANDS = 5
         private const val SCOPE_SAMPLES = 128
         private const val MAX_LOOKAHEAD_SAMPLES = 512 // Covers up to 5.0 ms at 96 kHz
+        private const val MAX_OUTPUT_FRAMES_PER_CALL = 65_536
         private const val AUTO_EQ_UPDATE_INTERVAL = 32
         private const val MIN_DB = -96.0f
         private const val EPSILON = 1e-12
@@ -66,12 +68,15 @@ class CustomDspAudioProcessor(
     private val isUiVisible = AtomicBoolean(true)
     private val detailedVisualizationEnabled = AtomicBoolean(false)
 
-    private val _meteringFlow = MutableSharedFlow<MeteringData>(
-        replay = 1,
-        extraBufferCapacity = 2,
+    // The audio thread emits a singleton signal only. Consumers copy a stable snapshot elsewhere,
+    // keeping MeteringData construction and array allocation out of queueInput().
+    private val _meteringFlow = MutableSharedFlow<Unit>(
+        replay = 0,
+        extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    val meteringFlow: SharedFlow<MeteringData> = _meteringFlow.asSharedFlow()
+    val meteringFlow: SharedFlow<Unit> = _meteringFlow.asSharedFlow()
+    private val meteringSnapshotVersion = AtomicLong(0L)
 
     private var inputAudioFormat: AudioFormat = AudioFormat.NOT_SET
     private var outputAudioFormat: AudioFormat = AudioFormat.NOT_SET
@@ -81,6 +86,11 @@ class CustomDspAudioProcessor(
 
     private var outputBuffer: ByteBuffer = AudioProcessor.EMPTY_BUFFER
     private var internalByteBuffer: ByteBuffer = AudioProcessor.EMPTY_BUFFER
+    private val tailOutputBuffer: ByteBuffer = ByteBuffer.allocateDirect(
+        MAX_LOOKAHEAD_SAMPLES * 2 * if (outputFloatPcm) 4 else 2
+    ).order(ByteOrder.nativeOrder())
+    private var lookaheadBufferedSamples: Int = 0
+    private var tailFramesRemaining: Int = 0
 
     // --- Stage 0: 3 Hz DC Blocker ---
     private val dcBlockerFilter = BiquadFilter()
@@ -90,6 +100,7 @@ class CustomDspAudioProcessor(
     private val autoEqAudioFilters = Array(NUM_AUTO_EQ_BANDS) { BiquadFilter() }
     private val autoEqBandEnergyEnv = DoubleArray(NUM_AUTO_EQ_BANDS) { 1e-6 }
     private val currentDynamicEqGainsDb = FloatArray(NUM_AUTO_EQ_BANDS) { 0.0f }
+    private val lastConfiguredDynamicEqGainsDb = FloatArray(NUM_AUTO_EQ_BANDS) { Float.NaN }
     private var broadbandEnergyEnv: Double = 1e-6
     private var autoEqSampleCounter: Int = 0
 
@@ -149,6 +160,12 @@ class CustomDspAudioProcessor(
     private val emitWaveA = FloatArray(SCOPE_SAMPLES)
     private val emitWaveB = FloatArray(SCOPE_SAMPLES)
     private var useBufferA: Boolean = true
+    @Volatile private var latestDynamicEqGainsDb: FloatArray = emitDynamicGainsA
+    @Volatile private var latestBandPeakDb: FloatArray = emitBandPeakA
+    @Volatile private var latestBandRmsDb: FloatArray = emitBandRmsA
+    @Volatile private var latestBandPeakHoldDb: FloatArray = emitBandHoldA
+    @Volatile private var latestFftMagnitudesDb: FloatArray = emitFftA
+    @Volatile private var latestWaveformSamples: FloatArray = emitWaveA
 
     // Post-EQ / Post-AGC 5-Band Frequency Overload & Level Metering Filters (32Hz, 75Hz, 250Hz, 1.2kHz, 10kHz)
     private val postMeterBandFilters = Array(NUM_AUTO_EQ_BANDS) { BiquadFilter() }
@@ -158,6 +175,21 @@ class CustomDspAudioProcessor(
     private val accumBandSumSq = DoubleArray(NUM_AUTO_EQ_BANDS)
     private val bandPeakHoldDbState = FloatArray(NUM_AUTO_EQ_BANDS) { MIN_DB }
     private val bandHoldCountState = IntArray(NUM_AUTO_EQ_BANDS)
+
+    @Volatile private var latestPeakLeftDb: Float = MIN_DB
+    @Volatile private var latestPeakRightDb: Float = MIN_DB
+    @Volatile private var latestRmsLeftDb: Float = MIN_DB
+    @Volatile private var latestRmsRightDb: Float = MIN_DB
+    @Volatile private var latestPreLimiterPeakLeftDb: Float = MIN_DB
+    @Volatile private var latestPreLimiterPeakRightDb: Float = MIN_DB
+    @Volatile private var latestPeakHoldLeftDb: Float = MIN_DB
+    @Volatile private var latestPeakHoldRightDb: Float = MIN_DB
+    @Volatile private var latestCurrentAgcGainDb: Float = 0.0f
+    @Volatile private var latestIsAgcFrozen: Boolean = false
+    @Volatile private var latestLimiterGainReductionDb: Float = 0.0f
+    @Volatile private var latestPreLimiterClipLeft: Boolean = false
+    @Volatile private var latestPreLimiterClipRight: Boolean = false
+    @Volatile private var latestSubBassEnergyDb: Float = MIN_DB
 
     private var accumPeakL: Double = 0.0
     private var accumPeakR: Double = 0.0
@@ -213,6 +245,61 @@ class CustomDspAudioProcessor(
         }
     }
 
+    /** Returns a stable UI-side copy of the latest audio-thread metering snapshot. */
+    fun snapshotMeteringData(): MeteringData {
+        while (true) {
+            val versionBefore = meteringSnapshotVersion.get()
+            if ((versionBefore and 1L) != 0L) continue
+
+            val peakLeft = latestPeakLeftDb
+            val peakRight = latestPeakRightDb
+            val rmsLeft = latestRmsLeftDb
+            val rmsRight = latestRmsRightDb
+            val preLeft = latestPreLimiterPeakLeftDb
+            val preRight = latestPreLimiterPeakRightDb
+            val holdLeft = latestPeakHoldLeftDb
+            val holdRight = latestPeakHoldRightDb
+            val agcGain = latestCurrentAgcGainDb
+            val agcFrozen = latestIsAgcFrozen
+            val limiterGain = latestLimiterGainReductionDb
+            val preClipLeft = latestPreLimiterClipLeft
+            val preClipRight = latestPreLimiterClipRight
+            val dynamicGains = latestDynamicEqGainsDb.copyOf()
+            val bandPeak = latestBandPeakDb.copyOf()
+            val bandRms = latestBandRmsDb.copyOf()
+            val bandHold = latestBandPeakHoldDb.copyOf()
+            val fft = latestFftMagnitudesDb.copyOf()
+            val waveform = latestWaveformSamples.copyOf()
+            val subBass = latestSubBassEnergyDb
+
+            val versionAfter = meteringSnapshotVersion.get()
+            if (versionBefore == versionAfter && (versionAfter and 1L) == 0L) {
+                return MeteringData(
+                    peakLeftDb = peakLeft,
+                    peakRightDb = peakRight,
+                    rmsLeftDb = rmsLeft,
+                    rmsRightDb = rmsRight,
+                    preLimiterPeakLeftDb = preLeft,
+                    preLimiterPeakRightDb = preRight,
+                    peakHoldLeftDb = holdLeft,
+                    peakHoldRightDb = holdRight,
+                    currentAgcGainDb = agcGain,
+                    isAgcFrozen = agcFrozen,
+                    limiterGainReductionDb = limiterGain,
+                    preLimiterClipLeft = preClipLeft,
+                    preLimiterClipRight = preClipRight,
+                    dynamicEqGainsDb = dynamicGains,
+                    bandPeakDb = bandPeak,
+                    bandRmsDb = bandRms,
+                    bandPeakHoldDb = bandHold,
+                    fftMagnitudesDb = fft,
+                    waveformSamples = waveform,
+                    subBassEnergyDb = subBass
+                )
+            }
+        }
+    }
+
     fun updateAutoEqState(state: AutoEqState) {
         autoEqRef.set(state)
         autoEqDirty.set(true)
@@ -259,6 +346,11 @@ class CustomDspAudioProcessor(
             2,
             if (outputFloatPcm) C.ENCODING_PCM_FLOAT else C.ENCODING_PCM_16BIT
         )
+        val outputBytesPerSample = if (outputFloatPcm) 4 else 2
+        val outputCapacityBytes = MAX_OUTPUT_FRAMES_PER_CALL * 2 * outputBytesPerSample
+        if (internalByteBuffer.capacity() < outputCapacityBytes) {
+            internalByteBuffer = ByteBuffer.allocateDirect(outputCapacityBytes).order(ByteOrder.nativeOrder())
+        }
 
         meterEmitIntervalSamples = (sampleRateHz / 20.0).toInt().coerceAtLeast(512)
         rebuildLogBins(sampleRateHz)
@@ -301,6 +393,7 @@ class CustomDspAudioProcessor(
                 qFactor = q,
                 immediate = immediate
             )
+            lastConfiguredDynamicEqGainsDb[i] = gain.toFloat()
             postMeterBandFilters[i].configure(
                 type = BiquadFilter.FilterType.BAND_PASS,
                 frequencyHz = freq,
@@ -354,6 +447,8 @@ class CustomDspAudioProcessor(
         lookaheadSamples = ((dyn.limiterLookaheadMs.toDouble().coerceIn(0.5, 5.0) * 0.001) * sampleRateHz)
             .toInt()
             .coerceIn(1, MAX_LOOKAHEAD_SAMPLES - 1)
+        lookaheadWriteIdx %= lookaheadSamples
+        lookaheadBufferedSamples = lookaheadBufferedSamples.coerceAtMost(lookaheadSamples)
         limiterHoldMaxSamples = (sampleRateHz * 0.012).toInt().coerceAtLeast(64)
     }
 
@@ -387,23 +482,18 @@ class CustomDspAudioProcessor(
                         qFactor = if (i == 0 || i == NUM_AUTO_EQ_BANDS - 1) 0.707 else 1.15,
                         immediate = false
                     )
+                    lastConfiguredDynamicEqGainsDb[i] = 0.0f
                 }
             }
         }
 
-        val frameCount = countInputFrames(inputBuffer.remaining(), inputAudioFormat.encoding, channelCount)
-        if (frameCount <= 0) {
+        val availableFrameCount = countInputFrames(inputBuffer.remaining(), inputAudioFormat.encoding, channelCount)
+        if (availableFrameCount <= 0) {
             inputBuffer.position(inputBuffer.limit())
             return
         }
-        val bytesPerOutputSample = if (outputFloatPcm) 4 else 2
-        val requiredOutputBytes = frameCount * 2 * bytesPerOutputSample
-
-        if (internalByteBuffer.capacity() < requiredOutputBytes) {
-            internalByteBuffer = ByteBuffer.allocateDirect(requiredOutputBytes).order(ByteOrder.nativeOrder())
-        } else {
-            internalByteBuffer.clear()
-        }
+        val frameCount = min(availableFrameCount, MAX_OUTPUT_FRAMES_PER_CALL)
+        internalByteBuffer.clear()
 
         val autoEq = autoEqRef.get()
         val staticEq = staticEqRef.get()
@@ -538,19 +628,23 @@ class CustomDspAudioProcessor(
 
                         currentDynamicEqGainsDb[b] = updatedGain.toFloat()
 
-                        val filterType = when (b) {
-                            0 -> BiquadFilter.FilterType.LOW_SHELF
-                            NUM_AUTO_EQ_BANDS - 1 -> BiquadFilter.FilterType.HIGH_SHELF
-                            else -> BiquadFilter.FilterType.PEAKING
+                        // Avoid repeated trigonometric/power coefficient work for negligible gain movement.
+                        if (abs(updatedGain - lastConfiguredDynamicEqGainsDb[b].toDouble()) >= 0.01) {
+                            val filterType = when (b) {
+                                0 -> BiquadFilter.FilterType.LOW_SHELF
+                                NUM_AUTO_EQ_BANDS - 1 -> BiquadFilter.FilterType.HIGH_SHELF
+                                else -> BiquadFilter.FilterType.PEAKING
+                            }
+                            autoEqAudioFilters[b].configure(
+                                type = filterType,
+                                frequencyHz = anchors[b].toDouble(),
+                                sampleRateHz = sampleRateHz,
+                                gainDb = updatedGain,
+                                qFactor = if (b == 0 || b == NUM_AUTO_EQ_BANDS - 1) 0.707 else 1.15,
+                                immediate = false
+                            )
+                            lastConfiguredDynamicEqGainsDb[b] = updatedGain.toFloat()
                         }
-                        autoEqAudioFilters[b].configure(
-                            type = filterType,
-                            frequencyHz = anchors[b].toDouble(),
-                            sampleRateHz = sampleRateHz,
-                            gainDb = updatedGain,
-                            qFactor = if (b == 0 || b == NUM_AUTO_EQ_BANDS - 1) 0.707 else 1.15,
-                            immediate = false
-                        )
                     }
                 }
 
@@ -675,6 +769,7 @@ class CustomDspAudioProcessor(
                     lookaheadBufferL[lookaheadWriteIdx] = sampleL
                     lookaheadBufferR[lookaheadWriteIdx] = sampleR
                     lookaheadWriteIdx = (lookaheadWriteIdx + 1) % lookaheadSamples
+                    if (lookaheadBufferedSamples < lookaheadSamples) lookaheadBufferedSamples++
 
                     // Update limiter gain envelope with lookahead attack, 12 ms sub-bass half-cycle hold, & smooth release
                     if (requiredGain < limiterEnvelopeGain) {
@@ -709,8 +804,10 @@ class CustomDspAudioProcessor(
                     sampleR = (delayedR * effectiveGain).coerceIn(-ceilingLin, ceilingLin)
                 } else {
                     minLimiterGainInFrame = 1.0
+                    lookaheadBufferedSamples = 0
                 }
             } else {
+                lookaheadBufferedSamples = 0
                 isAgcFrozenState = false
                 currentAgcGainDb = 0.0
                 minLimiterGainInFrame = 1.0
@@ -773,9 +870,7 @@ class CustomDspAudioProcessor(
             }
         }
 
-        if (inputBuffer.hasRemaining()) {
-            inputBuffer.position(inputBuffer.limit())
-        }
+        // Leave remaining input frames for the next queueInput call after Media3 drains this output.
         internalByteBuffer.flip()
         outputBuffer = internalByteBuffer
     }
@@ -834,6 +929,8 @@ class CustomDspAudioProcessor(
             peakHoldRightDbState = max(peakRDb, (peakHoldRightDbState - 0.45f).coerceAtLeast(MIN_DB))
         }
 
+        // Publish under a seqlock so readers can retry if the audio thread updates during copying.
+        meteringSnapshotVersion.incrementAndGet()
         val targetFftOut = if (useBufferA) emitFftA else emitFftB
         val targetDynOut = if (useBufferA) emitDynamicGainsA else emitDynamicGainsB
         val targetBandPeakOut = if (useBufferA) emitBandPeakA else emitBandPeakB
@@ -959,30 +1056,28 @@ class CustomDspAudioProcessor(
             targetWaveOut[i] = liveScopeRing[(scStart + i) and (SCOPE_SAMPLES - 1)]
         }
 
-        _meteringFlow.tryEmit(
-            MeteringData(
-                peakLeftDb = peakLDb,
-                peakRightDb = peakRDb,
-                rmsLeftDb = rmsLDb,
-                rmsRightDb = rmsRDb,
-                preLimiterPeakLeftDb = preLimPeakLDb,
-                preLimiterPeakRightDb = preLimPeakRDb,
-                peakHoldLeftDb = peakHoldLeftDbState,
-                peakHoldRightDb = peakHoldRightDbState,
-                currentAgcGainDb = currentAgcGainDb.toFloat(),
-                isAgcFrozen = isAgcFrozenState,
-                limiterGainReductionDb = limiterGrDb,
-                preLimiterClipLeft = preLimPeakLDb >= 0.0f,
-                preLimiterClipRight = preLimPeakRDb >= 0.0f,
-                dynamicEqGainsDb = targetDynOut,
-                bandPeakDb = targetBandPeakOut,
-                bandRmsDb = targetBandRmsOut,
-                bandPeakHoldDb = targetBandHoldOut,
-                fftMagnitudesDb = targetFftOut,
-                waveformSamples = targetWaveOut,
-                subBassEnergyDb = subBassDb
-            )
-        )
+        latestPeakLeftDb = peakLDb
+        latestPeakRightDb = peakRDb
+        latestRmsLeftDb = rmsLDb
+        latestRmsRightDb = rmsRDb
+        latestPreLimiterPeakLeftDb = preLimPeakLDb
+        latestPreLimiterPeakRightDb = preLimPeakRDb
+        latestPeakHoldLeftDb = peakHoldLeftDbState
+        latestPeakHoldRightDb = peakHoldRightDbState
+        latestCurrentAgcGainDb = currentAgcGainDb.toFloat()
+        latestIsAgcFrozen = isAgcFrozenState
+        latestLimiterGainReductionDb = limiterGrDb
+        latestPreLimiterClipLeft = preLimPeakLDb >= 0.0f
+        latestPreLimiterClipRight = preLimPeakRDb >= 0.0f
+        latestSubBassEnergyDb = subBassDb
+        latestDynamicEqGainsDb = targetDynOut
+        latestBandPeakDb = targetBandPeakOut
+        latestBandRmsDb = targetBandRmsOut
+        latestBandPeakHoldDb = targetBandHoldOut
+        latestFftMagnitudesDb = targetFftOut
+        latestWaveformSamples = targetWaveOut
+        meteringSnapshotVersion.incrementAndGet()
+        _meteringFlow.tryEmit(Unit)
     }
 
     private inline fun linearToDbClamped(linear: Double): Float =
@@ -1012,20 +1107,52 @@ class CustomDspAudioProcessor(
 
     override fun queueEndOfStream() {
         inputEnded = true
+        tailFramesRemaining = lookaheadBufferedSamples
+        lookaheadBufferedSamples = 0
     }
 
     override fun getOutput(): ByteBuffer {
         val out = outputBuffer
-        outputBuffer = AudioProcessor.EMPTY_BUFFER
-        return out
+        if (out !== AudioProcessor.EMPTY_BUFFER) {
+            outputBuffer = AudioProcessor.EMPTY_BUFFER
+            return out
+        }
+
+        if (inputEnded && tailFramesRemaining > 0) {
+            val dyn = dynamicsRef.get()
+            val ceiling = if (dyn.enabled) DspMath.dbToLinearDouble(dyn.ceilingDb.toDouble().coerceIn(-3.0, -0.05)) else 1.0
+            tailOutputBuffer.clear()
+            repeat(tailFramesRemaining) {
+                val delayedL = lookaheadBufferL[lookaheadWriteIdx]
+                val delayedR = lookaheadBufferR[lookaheadWriteIdx]
+                lookaheadWriteIdx = (lookaheadWriteIdx + 1) % lookaheadSamples
+                val outL = (delayedL * limiterEnvelopeGain).coerceIn(-ceiling, ceiling)
+                val outR = (delayedR * limiterEnvelopeGain).coerceIn(-ceiling, ceiling)
+                if (outputFloatPcm) {
+                    tailOutputBuffer.putFloat(outL.toFloat())
+                    tailOutputBuffer.putFloat(outR.toFloat())
+                } else {
+                    tailOutputBuffer.putShort((outL * 32767.0).toInt().coerceIn(-32768, 32767).toShort())
+                    tailOutputBuffer.putShort((outR * 32767.0).toInt().coerceIn(-32768, 32767).toShort())
+                }
+            }
+            tailOutputBuffer.flip()
+            tailFramesRemaining = 0
+            return tailOutputBuffer
+        }
+        return AudioProcessor.EMPTY_BUFFER
     }
 
-    override fun isEnded(): Boolean = inputEnded && outputBuffer === AudioProcessor.EMPTY_BUFFER
+    override fun isEnded(): Boolean =
+        inputEnded && outputBuffer === AudioProcessor.EMPTY_BUFFER && tailFramesRemaining == 0
 
     override fun flush() {
         outputBuffer = AudioProcessor.EMPTY_BUFFER
         inputEnded = false
         lookaheadWriteIdx = 0
+        lookaheadBufferedSamples = 0
+        tailFramesRemaining = 0
+        tailOutputBuffer.clear()
         lookaheadBufferL.fill(0.0)
         lookaheadBufferR.fill(0.0)
         limiterEnvelopeGain = 1.0
