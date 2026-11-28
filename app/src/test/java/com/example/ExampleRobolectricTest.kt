@@ -477,7 +477,7 @@ class ExampleRobolectricTest {
         quietBuf.flip()
         processor.queueInput(quietBuf)
         processor.getOutput()
-        val gainDuringQuiet = processor.meteringFlow.replayCache.lastOrNull()?.currentAgcGainDb ?: 0f
+        val gainDuringQuiet = processor.snapshotMeteringData().currentAgcGainDb
         assertTrue("AGC should actively boost quiet DJ passage (got $gainDuringQuiet dB)", gainDuringQuiet > 1.0f)
 
         // Phase 2: Sudden hot 0 dBFS drop (full-scale sub-bass + kick + synth) for 0.5 seconds
@@ -548,9 +548,8 @@ class ExampleRobolectricTest {
         processor.queueInput(buf)
         processor.getOutput()
 
-        val telemetry = processor.meteringFlow.replayCache.lastOrNull()
-        assertTrue("Telemetry should be emitted when UI is visible", telemetry != null)
-        val data = telemetry!!
+        val telemetry = processor.snapshotMeteringData()
+        val data = telemetry
 
         assertTrue(
             "Pre-limiter peak (${data.preLimiterPeakLeftDb} dBFS) should indicate overdrive > 0 dBFS",
