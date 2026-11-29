@@ -73,6 +73,26 @@ jobs:
       - name: Run Unit & Robolectric Tests
         run: gradle :app:testDebugUnitTest --no-daemon
 
+      - name: Run Android instrumented tests on API 35 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-boot-timeout: 600
+          script: gradle :app:connectedDebugAndroidTest --no-daemon
+
+      - name: Upload Android instrumented test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-Instrumented-Test-Report
+          path: app/build/reports/androidTests/connected/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Assemble Signed Debug APK
         run: gradle :app:assembleDebug --no-daemon
 
