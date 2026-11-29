@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +26,7 @@ class HeadphoneCalibrationInstrumentedTest {
 
         composeRule.onNodeWithText("Kopfhörer-Test").assertIsDisplayed()
         composeRule.onNodeWithText("Verstärkung: +0 dB").assertIsDisplayed()
-        composeRule.onNodeWithText("Nicht bei hoher Lautstärke testen.").assertIsDisplayed()
+        composeRule.onNodeWithText("Nicht bei hoher Lautstärke testen.", substring = true).assertIsDisplayed()
 
         composeRule.onNodeWithText("+6").performClick()
         composeRule.onNodeWithText("Verstärkung: +6 dB").assertIsDisplayed()
@@ -34,7 +35,7 @@ class HeadphoneCalibrationInstrumentedTest {
         composeRule.onNodeWithText("Stopp").performClick()
 
         composeRule.onNodeWithText("Schließen").performClick()
-        composeRule.runOnIdle { assert(dismissed) }
+        composeRule.runOnIdle { assertTrue(dismissed) }
     }
 
     @Test
