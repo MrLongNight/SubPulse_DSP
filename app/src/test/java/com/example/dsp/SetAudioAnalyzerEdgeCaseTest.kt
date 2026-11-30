@@ -29,11 +29,17 @@ class SetAudioAnalyzerEdgeCaseTest {
 
         val result = analyzer.finish(SetNormalizationIntensity.MID)
 
-        assertTrue(result.rmsDbfs.isFinite())
-        assertTrue(result.peakDbfs.isFinite())
+        val expectedRms = kotlin.math.sqrt(0.125 / 4.0)
+        val expectedRmsDb = 20.0 * kotlin.math.log10(expectedRms)
+        val expectedPeakDb = 20.0 * kotlin.math.log10(0.25)
+        val expectedNormalizedWaveformPeak =
+            0.25f * Math.pow(10.0, result.fixedGainDb.toDouble() / 20.0).toFloat()
+
+        assertEquals(expectedRmsDb.toFloat(), result.rmsDbfs, 0.01f)
+        assertEquals(expectedPeakDb.toFloat(), result.peakDbfs, 0.01f)
         assertTrue(result.fixedGainDb.isFinite())
         assertTrue(result.waveform.all { it.isFinite() })
-        assertEquals(0.25f, result.waveform.max(), 0.001f)
+        assertEquals(expectedNormalizedWaveformPeak, result.waveform.max(), 0.001f)
     }
 
     @Test
